@@ -208,19 +208,29 @@ async def request_changes(plan_id:str,payload:ChangeRequest,user:dict=Depends(cu
             raise HTTPException(409,"Changes can only be requested before execution.")
         project_name,idea= row["project_name"],row["idea"]
         selected=json.loads(row["selected_agents_json"])
+        conn.execute("UPDATE plans SET state='generating_revision',updated_at=? WHERE id=?",
+                     (now_ts(),plan_id))
     try:
         pipeline=await run_agent_pipeline(project_name=project_name,idea=idea,
           selected_agents=selected,feedback=payload.feedback)
     except AIConfigurationError as exc:
+        with db() as conn:
+            conn.execute("UPDATE plans SET state='awaiting_approval' WHERE id=? AND owner_id=? AND state='generating_revision'",(plan_id,user["id"]))
         raise HTTPException(503,str(exc)) from exc
     except AIProviderError as exc:
+        with db() as conn:
+            conn.execute("UPDATE plans SET state='awaiting_approval' WHERE id=? AND owner_id=? AND state='generating_revision'",(plan_id,user["id"]))
         raise HTTPException(503,str(exc)) from exc
     except AgentOutputError as exc:
+        with db() as conn:
+            conn.execute("UPDATE plans SET state='awaiting_approval' WHERE id=? AND owner_id=? AND state='generating_revision'",(plan_id,user["id"]))
         raise HTTPException(502,str(exc)) from exc
     with db() as conn:
-        conn.execute("""UPDATE plans SET feedback=?,files_json=?,agent_results_json=?,provider_model=?,
-          state='awaiting_approval',revision=revision+1,updated_at=? WHERE id=? AND owner_id=?""",
+        updated=conn.execute("""UPDATE plans SET feedback=?,files_json=?,agent_results_json=?,provider_model=?,
+          state='awaiting_approval',revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND state='generating_revision'""",
           (payload.feedback,json.dumps(pipeline["files"],ensure_ascii=False),
            json.dumps(pipeline["agent_results"],ensure_ascii=False),pipeline["provider_model"],
            now_ts(),plan_id,user["id"]))
+        if updated.rowcount != 1:
+            raise HTTPException(409,"Plan changed while the revision was being generated.")
         return {"plan":plan_view(owned_plan(conn,plan_id,user["id"]))}
