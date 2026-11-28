@@ -7,7 +7,7 @@
  const token=(window.AppamAuth&&window.AppamAuth.getAccessToken())||sessionStorage.getItem("appam.accessToken")||"";
  let previewSession=null,streamController=null,selectedDevice="phone";
  $("#projectTitle").textContent=name;$("#treeProjectName").textContent=name.toLowerCase().replace(/\s+/g,"-");$("#chatProjectName").textContent=name;
- $("#previewFrame").srcdoc=emptyDocument("برای اتصال پیش‌نمایش زنده، Studio را با project_id باز کن و توکن ورود را در localStorage با کلید appam.accessToken قرار بده.");
+ $("#previewFrame").srcdoc=emptyDocument("برای اتصال پیش‌نمایش زنده، Studio را با project_id باز کن و ابتدا با حساب خودت وارد شو تا نشست امن مرورگر به‌صورت خودکار استفاده شود.");
  const toast=m=>{const el=$("#studioToast");el.textContent=m;el.classList.add("show");clearTimeout(window.__st);window.__st=setTimeout(()=>el.classList.remove("show"),3200);};
  const logs=(msg,cls="log-info")=>{const p=document.createElement("p"),t=document.createElement("i"),s=document.createElement("span");t.textContent="["+new Date().toLocaleTimeString("fa-IR")+"] ";s.className=cls;s.textContent=msg;p.append(t,s);$("#terminalContent").append(p);$("#terminalContent").scrollTop=$("#terminalContent").scrollHeight;};
  function emptyDocument(message){return '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;padding:26px 18px;background:#f4f6fb;color:#26354b;font-family:Tahoma,Arial,sans-serif;line-height:2}section{background:white;padding:20px;border-radius:16px;box-shadow:0 8px 28px #152c5212}h2{font-size:18px}p{font-size:13px;color:#6d7890}</style><section><h2>پیش‌نمایش زنده Appam</h2><p>'+escapeHtml(message)+'</p></section></html>';}
