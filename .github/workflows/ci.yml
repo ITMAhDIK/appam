@@ -19,6 +19,8 @@ jobs:
           node-version: "20"
       - name: Validate HTML asset references and duplicate IDs
         run: python scripts/validate_frontend.py
+      - name: Validate Docker Compose configuration and migration dependency graph
+        run: docker compose -f backend/compose.yaml config --quiet
       - name: Check JavaScript syntax
         run: node --check assets/js/config.js && node --check assets/js/auth.js && node --check assets/js/app.js && node --check assets/js/studio.js && node --check assets/js/billing.js && node --check assets/js/admin.js
       - name: Compile Python service modules
