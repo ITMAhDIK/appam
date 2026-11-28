@@ -9,6 +9,7 @@ services:
       BILLING_URL: http://billing:8004
       BUILD_URL: http://android-build:8005
       PREVIEW_URL: http://preview:8006
+      ANDROID_RUNTIME_URL: http://android-runtime:8008
       ADMIN_URL: http://admin:8007
       GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
       APP_ENV: ${APP_ENV:-development}
@@ -150,6 +151,24 @@ services:
       - android_build_data:/data
     depends_on: [projects]
 
+  android-runtime:
+    build: ./android-runtime
+    profiles: ["android-runtime"]
+    devices:
+      - "/dev/kvm:/dev/kvm:rwm"
+    shm_size: 2gb
+    expose: ["8008"]
+    environment:
+      PORT: "8008"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      ANDROID_RUNTIME_DATA_DIR: /data
+      ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS: ${ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS:-2}
+      ANDROID_RUNTIME_MAX_PER_USER: ${ANDROID_RUNTIME_MAX_PER_USER:-1}
+    volumes:
+      - android_runtime_data:/data
+    restart: unless-stopped
+
   preview:
     build: ./preview
     expose: ["8006"]
@@ -190,3 +209,4 @@ volumes:
   projects_data:
   orchestrator_data:
   android_build_data:
+  android_runtime_data:
