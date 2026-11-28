@@ -15,9 +15,11 @@
 <div class="panel-foot"><span>● سرویس Workspace</span><span>آخرین نسخه</span></div>
 </aside>
 <main class="preview-panel panel">
-<div class="preview-head"><div><b>پیش‌نمایش اپلیکیشن</b><span class="preview-sub">نمای موبایل · Android</span></div><div class="preview-actions"><button class="device active" data-device="phone">▯ موبایل</button><button class="device" data-device="tablet">▭ تبلت</button><button class="icon-button" id="refreshPreview" title="تازه‌سازی">↻</button></div></div>
+<div class="preview-head"><div><b>پیش‌نمایش طراحی</b><span class="preview-sub" id="previewModeDescription">رندر امن appam.preview.json · بدون اجرای APK</span></div><div class="preview-actions"><button class="device active" data-device="phone">▯ موبایل</button><button class="device" data-device="tablet">▭ تبلت</button><button class="icon-button" id="refreshPreview" title="تازه‌سازی طراحی">↻</button></div></div>
+<div class="runtime-switch" role="group" aria-label="نوع پیش‌نمایش"><button class="runtime-tab active" type="button" data-runtime-tab="design">پیش‌نمایش طراحی</button><button class="runtime-tab" type="button" data-runtime-tab="emulator" id="emulatorTab" disabled>Android Emulator · غیرفعال</button></div>
+<div id="emulatorUnavailable" class="emulator-unavailable" hidden><strong>Android Emulator روی این سرور مستقر نشده است</strong><p>ساخت APK به‌تنهایی به معنی اجرای اپلیکیشن نیست. اجرای واقعی به Emulator، ADB، استریم تصویر و ورودی لمسی نیاز دارد.</p><span id="emulatorCapabilityDetail">در حال بررسی قابلیت‌های سرور…</span><button id="retryEmulatorCapability" type="button">بررسی دوباره</button></div>
 <div class="preview-stage"><div class="preview-glow"></div><div class="android-phone"><div class="android-camera"></div><div class="android-screen"><div class="android-status"><span>۹:۴۱</span><span>● ▰ ▴</span></div><iframe id="previewFrame" class="preview-frame" title="پیش‌نمایش زنده اپلیکیشن" sandbox="" referrerpolicy="no-referrer"></iframe><div class="android-nav"></div></div></div></div>
-<div class="preview-footer"><span><i id="previewStatusDot"></i> <b id="previewStatusText">اتصال پیش‌نمایش</b></span><span id="previewRevision">بدون نسخه متصل</span><span>پیش‌نمایش طراحی · نه اجرای Emulator</span></div>
+<div class="preview-footer"><span><i id="previewStatusDot"></i> <b id="previewStatusText">اتصال پیش‌نمایش</b></span><span id="previewRevision">بدون نسخه متصل</span><span id="previewModeLabel">حالت طراحی · بدون اجرای APK</span></div>
 </main>
 <aside class="chat-panel panel">
 <div class="panel-head"><div class="assistant-title"><span class="assistant-mark">✦</span><div><b>دستیار Appam</b><small><i></i> آماده گفتگو</small></div></div><button class="icon-button" title="گفتگوی جدید" id="newChat">＋</button></div>

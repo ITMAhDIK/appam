@@ -30,3 +30,15 @@
 #sourceEditorContent{flex:1;min-height:0;resize:none;border:0;outline:0;background:#0a1220;color:#dce7f8;padding:16px;font:12px/1.7 Consolas,Monaco,monospace;direction:ltr;text-align:left;tab-size:4}
 .source-editor-panel footer{border-top:1px solid #293952;border-bottom:0}
 .source-editor-panel footer .btn{white-space:nowrap}
+
+.runtime-switch{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid #26344b;background:#0d1523}
+.runtime-tab{border:1px solid #33435d;border-radius:7px;padding:7px 12px;background:#151f31;color:#8e9db3;font-size:9px;cursor:pointer}
+.runtime-tab.active{color:#dbe7ff;border-color:#6986c9;background:#233653}
+.runtime-tab:disabled{opacity:.4;cursor:not-allowed}
+.emulator-unavailable{margin:12px;padding:16px;border:1px solid #705b36;background:#261f15;border-radius:10px;color:#f0d7a7;position:relative}
+.emulator-unavailable strong{display:block;font-size:12px;margin-bottom:8px}
+.emulator-unavailable p{font-size:10px;line-height:1.9;color:#d9c7a5;margin:0 0 10px}
+.emulator-unavailable span{display:block;font-size:9px;color:#a99570}
+.emulator-unavailable button{margin-top:12px;border:1px solid #8a7042;border-radius:6px;background:#382d1c;color:#f2d6a0;padding:7px 12px;font-size:9px;cursor:pointer}
+.preview-stage.emulator-mode .android-phone{display:none}
+.preview-stage.emulator-mode{display:block;padding:12px;overflow:auto}

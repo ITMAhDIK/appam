@@ -91,6 +91,40 @@
   }
  }
  function setPreviewStatus(label,ok=true){$("#previewStatusText").textContent=label;$("#previewStatusDot").style.background=ok?"#52d6a0":"#edc879";}
+ let runtimeCapabilities=null;
+ async function checkEmulatorCapabilities(){
+  const detail=$("#emulatorCapabilityDetail");
+  if(detail)detail.textContent="در حال دریافت وضعیت Android Emulator از سرور…";
+  try{
+   runtimeCapabilities=await serviceApi("preview","v1/runtime/capabilities");
+   const ready=Boolean(runtimeCapabilities&&runtimeCapabilities.android_emulator===true&&
+    runtimeCapabilities.apk_execution===true&&runtimeCapabilities.screen_stream===true&&
+    runtimeCapabilities.touch_input===true);
+   if(detail)detail.textContent=ready?"Android Emulator runtime آماده است.":(runtimeCapabilities.message||"Android Emulator runtime روی این سرور مستقر نشده است.");
+   const tab=$("#emulatorTab");
+   if(tab){tab.disabled=!ready;tab.textContent=ready?"Android Emulator":"Android Emulator · غیرفعال";}
+   return ready;
+  }catch(error){
+   runtimeCapabilities=null;
+   if(detail)detail.textContent="وضعیت Emulator قابل دریافت نیست: "+error.message;
+   const tab=$("#emulatorTab");if(tab){tab.disabled=true;tab.title="وضعیت سرور قابل دریافت نیست";}
+   return false;
+  }
+ }
+ function setRuntimeMode(mode){
+  const emulator=mode==="emulator";
+  if(emulator&&!(runtimeCapabilities&&runtimeCapabilities.android_emulator&&runtimeCapabilities.apk_execution&&runtimeCapabilities.screen_stream&&runtimeCapabilities.touch_input)){
+   toast("Emulator واقعی روی سرور در دسترس نیست؛ APK اجرا نشده است.");
+   mode="design";
+  }
+  document.querySelectorAll("[data-runtime-tab]").forEach(button=>button.classList.toggle("active",button.dataset.runtimeTab===mode));
+  $(".preview-stage").classList.toggle("emulator-mode",mode==="emulator");
+  $("#emulatorUnavailable").hidden=mode!=="emulator";
+  $(".android-phone").hidden=mode==="emulator";
+  $("#previewModeDescription").textContent=mode==="emulator"?"اجرای APK روی Android Emulator":"رندر امن appam.preview.json · بدون اجرای APK";
+  $("#previewModeLabel").textContent=mode==="emulator"?"Android Emulator":"حالت طراحی · بدون اجرای APK";
+ }
+
  async function loadPreviewDocument(){if(!previewSession)return;const path=previewSession.document_url+"?device="+selectedDevice;const response=await fetch(apiBase+"/preview"+path,{headers:{"Authorization":"Bearer "+(window.AppamAuth.getAccessToken()||token),"Accept":"text/html"}});if(!response.ok)throw new Error("Preview document HTTP "+response.status);$("#previewFrame").srcdoc=await response.text();$("#previewRevision").textContent="نسخه "+previewSession.revision+" · "+previewSession.project_version_id.slice(0,8);}
  async function consumeEvents(){
   if(!previewSession||streamController)return;streamController=new AbortController();
@@ -110,7 +144,7 @@
  }
  async function connectPreview(){
   if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){setPreviewStatus("در انتظار اتصال",false);logs("Preview Engine requires a project_id and an active Appam login session.","log-warn");return;}
-  try{setPreviewStatus("در حال اتصال",false);const r=await api("/v1/previews",{method:"POST",body:JSON.stringify({project_id:projectId,device:selectedDevice})});previewSession=(await r.json()).session;await loadPreviewDocument();setPreviewStatus("پیش‌نمایش زنده · متصل");logs("Preview session connected · version "+previewSession.project_version_id,"log-success");consumeEvents();}
+  try{await checkEmulatorCapabilities();setRuntimeMode("design");setPreviewStatus("در حال اتصال",false);const r=await api("/v1/previews",{method:"POST",body:JSON.stringify({project_id:projectId,device:selectedDevice})});previewSession=(await r.json()).session;await loadPreviewDocument();setPreviewStatus("پیش‌نمایش طراحی · متصل");logs("Design preview connected · version "+previewSession.project_version_id,"log-success");consumeEvents();}
   catch(e){setPreviewStatus("اتصال ناموفق",false);$("#previewFrame").srcdoc=emptyDocument("اتصال به Preview Engine ناموفق بود: "+e.message);logs("Preview Engine: "+e.message,"log-warn");toast("اتصال پیش‌نمایش ناموفق بود: "+e.message);}
  }
  if(idea){const p=document.createElement("p"),box=document.createElement("div"),avatar=document.createElement("span"),inner=document.createElement("div"),small=document.createElement("small");p.textContent="شرح اولیه: "+idea;box.className="message assistant";avatar.className="message-avatar";avatar.textContent="✦";small.textContent="خلاصه درخواست";inner.append(small,p);box.append(avatar,inner);$("#chatMessages").append(box);}
@@ -397,6 +431,8 @@
   }catch(error){toast("ساخت گفتگوی جدید ناموفق بود: "+error.message);}
   finally{button.disabled=false;}
  });
+ document.querySelectorAll("[data-runtime-tab]").forEach(button=>button.addEventListener("click",()=>setRuntimeMode(button.dataset.runtimeTab)));
+ $("#retryEmulatorCapability").addEventListener("click",async()=>{const ready=await checkEmulatorCapabilities();setRuntimeMode(ready?"emulator":"design");});
  document.querySelectorAll(".device").forEach(b=>b.addEventListener("click",async()=>{selectedDevice=b.dataset.device||"phone";document.querySelectorAll(".device").forEach(x=>x.classList.toggle("active",x===b));document.querySelector(".android-phone").classList.toggle("tablet-preview",selectedDevice==="tablet");if(previewSession){try{await loadPreviewDocument();}catch(e){logs("Device preview failed: "+e.message,"log-warn");}}}));
  window.addEventListener("beforeunload",()=>{if(streamController)streamController.abort();});
 })();
