@@ -83,3 +83,119 @@ jobs:
           path: ${{ runner.temp }}/appam-output/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+
+  infrastructure-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://appam_ci:appam_ci_password@127.0.0.1:5432/appam_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      S3_ENDPOINT_URL: http://127.0.0.1:9000
+      AWS_ACCESS_KEY_ID: appam-ci-access
+      AWS_SECRET_ACCESS_KEY: appam-ci-secret-key-for-ephemeral-tests
+      AWS_DEFAULT_REGION: us-east-1
+      S3_BUCKET_NAME: appam-ci-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start real PostgreSQL, Redis and MinIO containers
+        run: |
+          docker run -d --name appam-postgres -e POSTGRES_USER=appam_ci -e POSTGRES_PASSWORD=appam_ci_password -e POSTGRES_DB=appam_ci -p 5432:5432 postgres:16-alpine
+          docker run -d --name appam-redis -p 6379:6379 redis:7-alpine
+          docker run -d --name appam-minio -e MINIO_ROOT_USER=appam-ci-access -e MINIO_ROOT_PASSWORD=appam-ci-secret-key-for-ephemeral-tests -p 9000:9000 minio/minio:RELEASE.2025-04-22T22-12-26Z server /data --console-address ":9001"
+      - name: Install infrastructure smoke-test clients
+        run: pip install -r backend/integration/requirements.txt
+      - name: Test PostgreSQL transactions, Redis TTL and S3 object lifecycle
+        run: python backend/integration/smoke_services.py
+      - name: Stop ephemeral infrastructure
+        if: always()
+        run: docker rm -f appam-postgres appam-redis appam-minio || true
+
+  external-provider-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+      AI_API_KEY: ${{ secrets.AI_API_KEY }}
+      AI_MODEL: ${{ secrets.AI_MODEL }}
+      AI_TIMEOUT_SECONDS: "90"
+      AI_MAX_TOKENS: "6000"
+      AI_TEMPERATURE: "0.2"
+      KAVENEGAR_API_KEY: ${{ secrets.KAVENEGAR_API_KEY }}
+      KAVENEGAR_OTP_TEMPLATE: ${{ secrets.KAVENEGAR_OTP_TEMPLATE }}
+      APPAM_OTP_TEST_PHONE: ${{ secrets.APPAM_OTP_TEST_PHONE }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      SMTP_FROM: ${{ secrets.SMTP_FROM }}
+      APPAM_OTP_TEST_EMAIL: ${{ secrets.APPAM_OTP_TEST_EMAIL }}
+      APP_ENV: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install managed AI provider client
+        if: env.AI_API_KEY != '' && env.AI_MODEL != ''
+        run: pip install -r backend/orchestrator/requirements.txt
+      - name: Call the real managed AI provider (billable API request)
+        if: env.AI_API_KEY != '' && env.AI_MODEL != ''
+        run: python scripts/check_ai_provider.py
+      - name: Report missing AI provider credentials
+        if: env.AI_API_KEY == '' || env.AI_MODEL == ''
+        run: echo "AI_PROVIDER_SMOKE=skipped_missing_AI_API_KEY_or_AI_MODEL"
+      - name: Install OTP provider client
+        if: env.KAVENEGAR_API_KEY != '' || env.SMTP_HOST != ''
+        run: pip install -r backend/identity/requirements.txt
+      - name: Verify real Kavenegar/SMTP credentials and optionally deliver one test OTP
+        if: env.KAVENEGAR_API_KEY != '' || env.SMTP_HOST != ''
+        env:
+          PYTHONPATH: backend/identity
+        run: python scripts/smoke_otp_providers.py
+      - name: Report missing OTP provider credentials
+        if: env.KAVENEGAR_API_KEY == '' && env.SMTP_HOST == ''
+        run: echo "OTP_PROVIDER_SMOKE=skipped_missing_provider_credentials"
+
+  kubernetes-worker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare shared-volume directory for the Kind node
+        run: mkdir -p /tmp/appam-kind-shared
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: appam-ci
+          config: backend/android-build/kubernetes/kind-ci.yaml
+          wait: 180s
+      - name: Build isolated Android Gradle worker image
+        run: docker build -t appam-android-builder:ci -f backend/android-build/worker/Dockerfile backend/android-build/worker
+      - name: Load worker image into the Kubernetes cluster
+        run: kind load docker-image appam-android-builder:ci --name appam-ci
+      - name: Create build namespace and RWX shared PVC
+        run: |
+          kubectl create namespace appam-builds
+          kubectl apply -f backend/android-build/kubernetes/kind-storage.yaml
+          kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/appam-android-build-data -n appam-builds --timeout=90s
+      - name: Install Kubernetes client
+        run: pip install kubernetes==37.0.3
+      - name: Submit actual Gradle worker Job to Kind and wait for the APK
+        env:
+          PYTHONPATH: backend/android-build
+          APPAM_KIND_SHARED_DIR: /tmp/appam-kind-shared
+          ANDROID_BUILD_K8S_NAMESPACE: appam-builds
+          ANDROID_BUILD_PVC_NAME: appam-android-build-data
+          ANDROID_BUILD_TIMEOUT_SECONDS: "900"
+          ANDROID_BUILD_WORKER_IMAGE: appam-android-builder:ci
+          ANDROID_BUILD_IMAGE_PULL_POLICY: Never
+        run: python backend/android-build/scripts/kind_worker_smoke.py
+      - name: Upload APK built inside Kubernetes worker
+        uses: actions/upload-artifact@v4
+        with:
+          name: appam-kind-android-worker-smoke-apk
+          path: /tmp/appam-kind-shared/*/output/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
