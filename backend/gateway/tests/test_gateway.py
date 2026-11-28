@@ -36,7 +36,7 @@ def test_billing_routes_are_allowlisted_and_authorization_is_forwarded(monkeypat
     assert response.json() == {"plans": []}
     request = FakeAsyncClient.requests[-1]
     assert request.url.endswith("/v1/plans")
-    assert request.kwargs["headers"]["authorization"] == "Bearer test-access-token"
+    assert request.headers["authorization"] == "Bearer test-access-token"
 
 
 def test_unapproved_billing_routes_and_methods_are_rejected():
