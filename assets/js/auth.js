@@ -4,6 +4,7 @@
   const ACCESS_KEY = "appam.accessToken";
   const REFRESH_KEY = "appam.refreshToken";
   const USER_KEY = "appam.currentUser";
+  let refreshPromise = null;
 
   function apiBase() {
     const configured = (window.APPAM_CONFIG && window.APPAM_CONFIG.apiBase) ||
@@ -61,20 +62,34 @@
   }
 
   async function refreshSession() {
-    const refreshToken = sessionStorage.getItem(REFRESH_KEY);
-    if (!refreshToken) return false;
-    const response = await fetch(endpoint("identity", "v1/auth/refresh"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken })
-    });
-    const payload = await readPayload(response);
-    if (!response.ok) {
-      clearSession();
-      return false;
+    if (refreshPromise) return refreshPromise;
+    const current = (async () => {
+      const refreshToken = sessionStorage.getItem(REFRESH_KEY);
+      if (!refreshToken) return false;
+      let response;
+      try {
+        response = await fetch(endpoint("identity", "v1/auth/refresh"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Accept": "application/json" },
+          body: JSON.stringify({ refresh_token: refreshToken })
+        });
+      } catch (_) {
+        throw new Error("ارتباط با سرویس احراز هویت برقرار نشد.");
+      }
+      const payload = await readPayload(response);
+      if (!response.ok) {
+        clearSession();
+        return false;
+      }
+      saveSession(payload);
+      return true;
+    })();
+    refreshPromise = current;
+    try {
+      return await current;
+    } finally {
+      if (refreshPromise === current) refreshPromise = null;
     }
-    saveSession(payload);
-    return true;
   }
 
   async function request(service, path, options = {}, allowRefresh = true) {
