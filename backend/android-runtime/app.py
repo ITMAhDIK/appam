@@ -42,7 +42,8 @@ MAX_APK_BYTES = int(os.getenv("ANDROID_RUNTIME_MAX_APK_BYTES", str(100 * 1024 * 
 MAX_ACTIVE_SESSIONS = int(os.getenv("ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS", "3"))
 MAX_SESSIONS_PER_USER = int(os.getenv("ANDROID_RUNTIME_MAX_PER_USER", "1"))
 BOOT_TIMEOUT_SECONDS = int(os.getenv("ANDROID_RUNTIME_BOOT_TIMEOUT_SECONDS", "180"))
-FRAME_INTERVAL_SECONDS = float(os.getenv("ANDROID_RUNTIME_FRAME_INTERVAL_SECONDS", "0.35"))
+FRAME_INTERVAL_SECONDS = float(os.getenv("ANDROID_RUNTIME_FRAME_INTERVAL_SECONDS", "0.20"))
+SESSION_DISCONNECT_GRACE_SECONDS = int(os.getenv("ANDROID_RUNTIME_DISCONNECT_GRACE_SECONDS", "300"))
 SCREEN_MAX_WIDTH = int(os.getenv("ANDROID_RUNTIME_SCREEN_MAX_WIDTH", "540"))
 SESSION_PORT_START = int(os.getenv("ANDROID_RUNTIME_PORT_START", "5554"))
 SESSION_PORT_END = int(os.getenv("ANDROID_RUNTIME_PORT_END", "5594"))
@@ -313,7 +314,7 @@ async def start_session(session_id: str) -> sqlite3.Row:
         *command, stdout=log_handle, stderr=asyncio.subprocess.STDOUT,
         env={**os.environ, "ANDROID_AVD_HOME": str(AVD_HOME)}, start_new_session=True,
     )
-    processes[session_id] = {"process": process, "serial": serial, "log_handle": log_handle}
+    processes[session_id] = {"process": process, "serial": serial, "log_handle": log_handle, "stream_clients": 0, "last_activity": time.monotonic()}
     try:
         await wait_for_boot(serial, process)
         apk_path = session_dir / "app.apk"
@@ -365,13 +366,41 @@ async def boot_runtime_session(session_id: str) -> None:
         await stop_process(session_id)
 
 
+async def reap_disconnected_sessions() -> None:
+    while True:
+        await asyncio.sleep(15)
+        now = time.monotonic()
+        candidates = [
+            session_id for session_id, runtime in list(processes.items())
+            if runtime.get("stream_clients", 0) == 0
+            and now - runtime.get("last_activity", now) >= SESSION_DISCONNECT_GRACE_SECONDS
+        ]
+        for session_id in candidates:
+            async with session_lock:
+                runtime = processes.get(session_id)
+                if not runtime or runtime.get("stream_clients", 0) != 0:
+                    continue
+                if time.monotonic() - runtime.get("last_activity", time.monotonic()) < SESSION_DISCONNECT_GRACE_SECONDS:
+                    continue
+                await stop_process(session_id)
+                timestamp = int(time.time())
+                with db() as conn:
+                    conn.execute(
+                        "UPDATE runtime_sessions SET state='expired',error_message='Emulator session disconnected and expired.',stopped_at=?,updated_at=? WHERE id=? AND state='running'",
+                        (timestamp, timestamp, session_id),
+                    )
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     AVD_HOME.mkdir(parents=True, exist_ok=True)
     SESSION_ROOT.mkdir(parents=True, exist_ok=True)
     init_db()
+    janitor = asyncio.create_task(reap_disconnected_sessions())
     yield
+    janitor.cancel()
+    await asyncio.gather(janitor, return_exceptions=True)
     for session_id in list(processes):
         await stop_process(session_id)
 
@@ -506,7 +535,8 @@ async def get_runtime_session(session_id: str, user: dict = Depends(current_user
 @app.delete("/v1/runtime/sessions/{session_id}")
 async def delete_runtime_session(session_id: str, user: dict = Depends(current_user)):
     row = owned_session(session_id, user["id"])
-    await stop_process(session_id)
+    async with session_lock:
+        await stop_process(session_id)
     now = int(time.time())
     with db() as conn:
         conn.execute(
@@ -583,12 +613,15 @@ async def runtime_stream(websocket: WebSocket, session_id: str):
         await websocket.close(code=4409)
         return
     await websocket.accept(subprotocol="appam.runtime")
+    runtime["stream_clients"] = runtime.get("stream_clients", 0) + 1
+    runtime["last_activity"] = time.monotonic()
     serial = runtime["serial"]
 
     async def stream_frames():
         while True:
             frame = await capture_jpeg(serial)
             await websocket.send_bytes(frame)
+            runtime["last_activity"] = time.monotonic()
             await asyncio.sleep(FRAME_INTERVAL_SECONDS)
 
     async def receive_input():
@@ -616,3 +649,5 @@ async def runtime_stream(websocket: WebSocket, session_id: str):
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        runtime["stream_clients"] = max(0, runtime.get("stream_clients", 1) - 1)
+        runtime["last_activity"] = time.monotonic()
