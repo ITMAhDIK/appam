@@ -171,6 +171,7 @@ services:
     volumes:
       - android_runtime_data:/data
     depends_on: [android-build]
+    stop_grace_period: 120s
     restart: unless-stopped
 
   preview:
