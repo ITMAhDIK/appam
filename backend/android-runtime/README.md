@@ -28,7 +28,7 @@ The Deployment intentionally uses one replica and a ReadWriteOnce data claim bec
 - `GET /v1/runtime/capabilities`: reports all emulator capabilities as true only when the Emulator binary, ADB, readable/writable `/dev/kvm`, and `emulator -accel-check` are all healthy.
 - `POST /v1/runtime/sessions`: accepts `{project_id, build_id}` JSON and requires a valid Identity access token. Runtime then calls the owner-scoped Build Service with that same token, verifies project identity, successful state, artifact size and SHA-256, and downloads the artifact itself. Clients cannot upload arbitrary APKs or forge build IDs.
 - `GET /v1/runtime/sessions/{id}` and `DELETE /v1/runtime/sessions/{id}`: owner-scoped session status and stop.
-- `WS /v1/runtime/sessions/{id}/stream`: binary JPEG frames and JSON `tap`/`swipe` commands. The browser sends the short-lived-in-memory Identity access token as a WebSocket subprotocol (not in the URL).
+- `WS /v1/runtime/sessions/{id}/stream`: binary JPEG frames and JSON `tap`/`swipe` commands. The browser sends the Identity access token in the first WebSocket data message; no bearer token is put in the URL or handshake headers, and the service sends no frames before authentication succeeds.
 
 Every session gets a distinct AVD, emulator port, APK installation and ADB serial. APK size, active sessions, per-user sessions, boot time and touch coordinates are bounded. After a stream disconnect, the Emulator is retained for a 5-minute reconnect grace period and then automatically stopped. On service restart, in-memory Emulator processes are not considered recoverable; persisted active sessions are marked `interrupted`.
 
