@@ -45,7 +45,7 @@ pip install -r requirements.txt
 APP_ENV=development IDENTITY_JWT_SECRET=local-development-only-change-this-secret-before-deploying BILLING_ZARINPAL_MERCHANT_ID=your-sandbox-merchant BILLING_ZARINPAL_SANDBOX=true BILLING_CALLBACK_URL=http://localhost:8080/api/billing/v1/payments/zarinpal/callback BILLING_DATABASE_PATH=./data/billing.sqlite3 uvicorn app:app --reload --port 8004
 \`\`\`
 
-Never put merchant credentials in the browser or commit them.
+Never put merchant credentials in the browser or commit them. The current landing-page login form is still a demo; the Billing page requires a valid Identity access token to be stored by the eventual real login flow.
 
 ## Production boundary
 

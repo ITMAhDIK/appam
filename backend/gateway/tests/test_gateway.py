@@ -31,11 +31,12 @@ def test_billing_routes_are_allowlisted_and_authorization_is_forwarded(monkeypat
     monkeypatch.setattr(gateway.httpx, "AsyncClient", FakeAsyncClient)
     FakeAsyncClient.requests = []
     client = TestClient(gateway.app)
-    response = client.get("/api/billing/v1/plans")
+    response = client.get("/api/billing/v1/plans", headers={"Authorization": "Bearer test-access-token"})
     assert response.status_code == 200
     assert response.json() == {"plans": []}
     request = FakeAsyncClient.requests[-1]
     assert request.url.endswith("/v1/plans")
+    assert request.kwargs["headers"]["authorization"] == "Bearer test-access-token"
 
 
 def test_unapproved_billing_routes_and_methods_are_rejected():
