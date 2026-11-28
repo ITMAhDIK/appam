@@ -18,7 +18,9 @@ Appam turns a natural-language idea into an approved product plan, then coordina
 
 This branch contains an interactive product prototype and initial microservice scaffolding. The website includes a landing page, sign-in/sign-up mock, project idea form, proposal approval/revision flow, agent overview, and demo pricing.
 
-**Not connected yet:** the landing-page authentication UI is not wired to the backend; real SMS/email delivery, AI provider APIs, persistent project workspaces, live emulator preview, payments, and APK compilation remain future work. The Identity backend API is implemented with automated tests, but production deployment still requires a real OTP delivery provider, PostgreSQL, and secret management.
+**Connected in this branch:** the landing-page signup/login UI now uses the Identity API through the public Gateway. It supports email or Iranian mobile signup, OTP verification/resend, login, short-lived access tokens with rotating refresh tokens, logout, password recovery, and real owner-scoped project creation. Identity credentials, roles, OTP challenges, password-reset challenges and refresh sessions are persisted in PostgreSQL 16. Browser code never connects directly to the database.
+
+**Deployment still required:** this repository does not contain a public API server hostname or production provider credentials. Before a public GitHub Pages deployment can use authentication, configure the HTTPS Gateway URL in `assets/js/config.js`, set the exact frontend origin in `GATEWAY_ALLOWED_ORIGINS`, provision strong database/JWT/OTP secrets, and configure Kavenegar SMS or TLS-enabled SMTP. The AI orchestration, Studio editing, live emulator, live payment provider and production APK worker still require their respective service integrations and infrastructure.
 
 ## Repository layout
 
