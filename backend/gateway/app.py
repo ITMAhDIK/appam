@@ -54,6 +54,7 @@ def route_allowed(service:str,path:str,method:str)->bool:
   return False
  if service=="orchestrator":
   if path=="health": return method=="GET"
+  if re.fullmatch(r"v1/projects/[A-Za-z0-9_-]{1,80}/chat",path): return method=="POST"
   if path=="v1/plans": return method in ("GET","POST")
   match=re.fullmatch(r"v1/plans/([A-Za-z0-9_-]{1,80})(?:/(approve|changes))?",path)
   if match:
