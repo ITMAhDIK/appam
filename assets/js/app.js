@@ -384,30 +384,106 @@
     location.href = "./billing.html?plan=" + encodeURIComponent(button.dataset.plan);
   }));
 
-  $("#generatePlan").addEventListener("click", () => {
+  function renderPlan(result, isRevision = false) {
+    const plan = result.plan || result;
+    const proposal = result.proposal || {};
+    project.planId = plan.id || project.planId;
+    project.planState = plan.state || "awaiting_approval";
+    const outputs = plan.agent_results || {};
+    const labels = {
+      product: "تحلیل محصول",
+      architect: "معماری فنی",
+      uiux: "طراحی تجربه کاربری"
+    };
+    const sections = Object.entries(labels)
+      .filter(([key]) => outputs[key])
+      .map(([key, label]) => {
+        const raw = outputs[key];
+        const value = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
+        return "<h4>" + escapeHtml(label) + "</h4><p>" +
+          escapeHtml(String(value).slice(0, 2600)).replace(/\n/g, "<br>") + "</p>";
+      }).join("");
+    const summary = proposal.summary || outputs.product || "طرح پیشنهادی آماده شد.";
+    $("#planContent").innerHTML =
+      "<h4>" + (isRevision ? "طرح بازنگری‌شده" : "خلاصه طرح تولیدشده با هوش مصنوعی") +
+      "</h4><p>" + escapeHtml(String(summary).slice(0, 3000)).replace(/\n/g, "<br>") + "</p>" +
+      sections +
+      "<h4>مراحل بعدی</h4><p>پس از تأیید، Developer و QA کد پروژه را تولید و بررسی می‌کنند و فایل‌ها در فضای کاری حساب تو ذخیره می‌شوند.</p>";
+    $("#chosenModel").textContent = plan.provider_model
+      ? "مدل سرور: " + plan.provider_model
+      : "مدل نهایی از تنظیمات امن سرور انتخاب می‌شود.";
+    $("#approvePlan").disabled = false;
+    $("#approvePlan").textContent = "✓ تأیید طرح و شروع ساخت";
+    $("#changeBox").classList.remove("show");
+  }
+
+  $("#generatePlan").addEventListener("click", async () => {
+    const button = $("#generatePlan");
     project = {
       name: $("#projectName").value.trim() || "پروژه جدید",
       idea: $("#projectIdea").value.trim(),
-      model: $("#modelSelect").value
+      model: "appam-managed",
+      projectId: project.projectId || null,
+      planId: null
     };
     if (project.idea.length < 20) {
       toast("لطفاً ایده‌ات را کمی بیشتر توضیح بده (حداقل ۲۰ کاراکتر).");
       return;
     }
-    close($("#ideaModal"));
-    $("#chosenModel").textContent = project.model;
-    $("#planContent").innerHTML =
-      "<h4>هدف محصول</h4><p>" + escapeHtml(project.idea) +
-      "</p><h4>تیم پیشنهادی ایجنت‌ها</h4><ul>" +
-      "<li>Product Agent — استخراج نیازمندی‌ها و سناریوهای کاربر</li>" +
-      "<li>Architect Agent — معماری Android با Kotlin و طراحی داده</li>" +
-      "<li>UI/UX Agent — طراحی صفحات فارسی و راست‌چین</li>" +
-      "<li>Developer Agent — پیاده‌سازی اپلیکیشن و منطق کسب‌وکار</li>" +
-      "<li>QA Agent — تست واحد، یکپارچگی و رابط کاربری</li>" +
-      "<li>Debugger Agent — تحلیل لاگ‌ها و رفع خطا</li>" +
-      "<li>Release Agent — ساخت APK قابل نصب و آماده‌سازی خروجی</li></ul>" +
-      "<h4>مراحل تحویل</h4><p>طراحی اولیه ← پیاده‌سازی ← پیش‌نمایش و اصلاح ← تست ← ساخت APK و بسته سورس</p>";
-    open("planModal");
+    if (!AppamAuth.hasSession()) {
+      close($("#ideaModal"));
+      authMode = "login";
+      setAuthView("credentials");
+      open("authModal");
+      authMessage("برای تولید و ذخیره طرح ابتدا وارد حساب شو.");
+      return;
+    }
+
+    button.disabled = true;
+    button.textContent = "در حال ذخیره و تحلیل ایده…";
+    try {
+      if (!project.projectId) {
+        const created = await AppamAuth.request("projects", "v1/projects", {
+          method: "POST",
+          body: JSON.stringify({
+            name: project.name,
+            description: project.idea,
+            platform: "android-kotlin"
+          })
+        });
+        const saved = created && (created.project || created);
+        if (!saved || !saved.id) throw new Error("سرویس پروژه شناسه معتبر برنگرداند.");
+        project.projectId = saved.id;
+      } else {
+        await AppamAuth.request("projects", "v1/projects/" + encodeURIComponent(project.projectId), {
+          method: "PATCH",
+          body: JSON.stringify({ name: project.name, description: project.idea })
+        });
+      }
+
+      button.textContent = "در حال تولید طرح با ایجنت‌های Appam…";
+      const generated = await AppamAuth.request("orchestrator", "v1/plans", {
+        method: "POST",
+        body: JSON.stringify({
+          project_id: project.projectId,
+          idea: project.idea,
+          model: "appam-managed",
+          selected_agents: ["product", "architect", "uiux", "developer", "qa"]
+        })
+      });
+      if (!generated || !generated.plan || !generated.plan.id) {
+        throw new Error("Orchestrator طرح معتبر برنگرداند.");
+      }
+      renderPlan(generated);
+      close($("#ideaModal"));
+      open("planModal");
+    } catch (error) {
+      const suffix = project.projectId ? " پروژه با شناسه " + project.projectId + " ذخیره شده است؛ برای ادامه همین درخواست را دوباره بزن." : "";
+      toast("تولید طرح کامل نشد: " + error.message + suffix);
+    } finally {
+      button.disabled = false;
+      button.textContent = "ساخت طرح پیشنهادی ←";
+    }
   });
 
   $("#approvePlan").addEventListener("click", async () => {
@@ -416,46 +492,78 @@
       authMode = "login";
       setAuthView("credentials");
       open("authModal");
-      authMessage("برای ذخیره پروژه ابتدا وارد حساب شو.");
+      authMessage("برای شروع ساخت پروژه ابتدا وارد حساب شو.");
       return;
     }
+    if (!project.projectId || !project.planId) {
+      toast("طرح معتبری برای اجرا پیدا نشد. ایده را دوباره تحلیل کن.");
+      return;
+    }
+
     const button = $("#approvePlan");
     button.disabled = true;
-    button.textContent = "در حال ذخیره پروژه…";
+    button.textContent = "ایجنت‌ها در حال تولید و بررسی کد هستند…";
     try {
-      const result = await AppamAuth.request("projects", "v1/projects", {
-        method: "POST",
-        body: JSON.stringify({
-          name: project.name,
-          description: project.idea,
-          platform: "android-kotlin"
-        })
-      });
-      const created = result && (result.project || result);
-      if (!created || !created.id) throw new Error("سرویس پروژه شناسه پروژه را برنگرداند.");
+      const applied = await AppamAuth.request(
+        "orchestrator",
+        "v1/plans/" + encodeURIComponent(project.planId) + "/approve",
+        { method: "POST" }
+      );
+      const plan = applied && applied.plan;
+      if (!plan || plan.state !== "applied") {
+        throw new Error("اجرای طرح هنوز به وضعیت ذخیره‌شده نرسیده است.");
+      }
+      const versions = await AppamAuth.request(
+        "projects",
+        "v1/projects/" + encodeURIComponent(project.projectId) + "/versions?limit=1"
+      );
+      const latestVersion = versions && versions.items && versions.items[0];
+      if (!latestVersion || !latestVersion.id) {
+        throw new Error("کد تولید شد، اما نسخه ذخیره‌شده پروژه پیدا نشد.");
+      }
       close($("#planModal"));
-      location.href = "./studio.html?project_id=" + encodeURIComponent(created.id) +
-        "&name=" + encodeURIComponent(created.name || project.name) +
+      location.href = "./studio.html?project_id=" + encodeURIComponent(project.projectId) +
+        "&project_version_id=" + encodeURIComponent(latestVersion.id) +
+        "&name=" + encodeURIComponent(project.name) +
         "&idea=" + encodeURIComponent(project.idea);
     } catch (error) {
-      toast("ذخیره پروژه انجام نشد: " + error.message);
-    } finally {
+      toast("اجرای طرح انجام نشد: " + error.message);
       button.disabled = false;
-      button.textContent = "✓ همین خوبه";
+      button.textContent = "تلاش دوباره برای اجرای طرح";
     }
   });
 
   $("#changePlan").addEventListener("click", () => $("#changeBox").classList.add("show"));
-  $("#submitChanges").addEventListener("click", () => {
+  $("#submitChanges").addEventListener("click", async () => {
     const value = $("#changeText").value.trim();
-    if (!value) {
-      toast("لطفاً تغییرات موردنظرت را بنویس.");
+    if (value.length < 5) {
+      toast("لطفاً تغییرات موردنظرت را با جزئیات بیشتری بنویس.");
       return;
     }
-    project.idea += "\n\nتغییرات درخواستی: " + value;
-    $("#changeBox").classList.remove("show");
-    $("#changeText").value = "";
-    toast("تغییرات به توضیحات پروژه اضافه شد.");
+    if (!project.planId) {
+      toast("ابتدا باید طرح هوش مصنوعی تولید شده باشد.");
+      return;
+    }
+    const button = $("#submitChanges");
+    button.disabled = true;
+    button.textContent = "در حال بازنگری طرح…";
+    try {
+      const result = await AppamAuth.request(
+        "orchestrator",
+        "v1/plans/" + encodeURIComponent(project.planId) + "/changes",
+        { method: "POST", body: JSON.stringify({ feedback: value }) }
+      );
+      project.idea += "\n\nتغییرات درخواستی: " + value;
+      renderPlan(result, true);
+      $("#projectIdea").value = project.idea;
+      $("#changeText").value = "";
+      toast("طرح با بازخورد تو دوباره تولید شد.");
+    } catch (error) {
+      toast("بازنگری طرح ناموفق بود: " + error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = "ارسال تغییرات";
+    }
   });
 
   function escapeHtml(value) {
