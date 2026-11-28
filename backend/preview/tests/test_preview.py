@@ -125,7 +125,7 @@ def test_document_is_safe_escaped_and_has_restrictive_security_headers(client):
     assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;" in response.text
     assert "<script" not in response.text
     assert "default-src 'none'" in response.headers["content-security-policy"]
-    assert f'content="{cspNew}"' in response.text
+    assert 'content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src \'none\'; connect-src \'none\'; script-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'"' in response.text
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["referrer-policy"] == "no-referrer"
     assert c.get(session["document_url"], headers=token("another-user")).status_code == 404
