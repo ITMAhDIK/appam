@@ -76,23 +76,26 @@ async def main() -> None:
                     raise RuntimeError("Runtime did not stream a valid JPEG screen frame.")
                 Path(args.screenshot).parent.mkdir(parents=True, exist_ok=True)
                 Path(args.screenshot).write_bytes(frame)
+                async def wait_for_input_ack(action: str) -> dict:
+                    deadline = time.monotonic() + 15
+                    while time.monotonic() < deadline:
+                        message = await asyncio.wait_for(socket.recv(), timeout=15)
+                        if isinstance(message, bytes):
+                            continue
+                        payload = json.loads(message)
+                        if payload.get("type") == "input_error":
+                            raise RuntimeError(f"Runtime rejected {action}: {payload}")
+                        if payload.get("type") == "input_ack" and payload.get("action") == action:
+                            return payload
+                    raise TimeoutError(f"Runtime did not acknowledge {action} input.")
+
                 await socket.send(json.dumps({"type": "tap", "x": 0.5, "y": 0.55}))
-                ack = await asyncio.wait_for(socket.recv(), timeout=15)
-                if isinstance(ack, bytes):
-                    ack = await asyncio.wait_for(socket.recv(), timeout=15)
-                payload = json.loads(ack)
-                if payload.get("type") != "input_ack" or payload.get("action") != "tap":
-                    raise RuntimeError(f"Touch input was not acknowledged: {payload}")
+                await wait_for_input_ack("tap")
                 await socket.send(json.dumps({
                     "type": "swipe", "x1": 0.5, "y1": 0.75,
                     "x2": 0.5, "y2": 0.3, "duration_ms": 350,
                 }))
-                swipe = await asyncio.wait_for(socket.recv(), timeout=15)
-                while isinstance(swipe, bytes):
-                    swipe = await asyncio.wait_for(socket.recv(), timeout=15)
-                swipe_payload = json.loads(swipe)
-                if swipe_payload.get("type") != "input_ack" or swipe_payload.get("action") != "swipe":
-                    raise RuntimeError(f"Touch swipe was not acknowledged: {swipe_payload}")
+                await wait_for_input_ack("swipe")
             print("RUNTIME_E2E_SUCCESS apk_installed=1 activity_started=1 screenshot=1 tap=1 swipe=1")
         finally:
             await client.delete(
