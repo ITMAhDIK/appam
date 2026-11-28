@@ -6,7 +6,6 @@ its upstream route. No mocks are used for credential storage or auth endpoints.
 from __future__ import annotations
 
 import importlib.util
-import sys
 from pathlib import Path
 
 import httpx
@@ -128,19 +127,6 @@ def test_signup_verify_login_me_and_logout_through_public_gateway(gateway_identi
     assert login.status_code == 200
     login_session = login.json()
 
-    logout = client.post(
-        "/api/identity/v1/auth/logout",
-        json={"refresh_token": login_session["refresh_token"]},
-    )
-    assert logout.status_code == 204
-
-    replay = client.post(
-        "/api/identity/v1/auth/refresh",
-        json={"refresh_token": login_session["refresh_token"]},
-    )
-    assert replay.status_code == 401
-
- 
     project_create = client.post(
         "/api/projects/v1/projects",
         headers={"Authorization": "Bearer " + login_session["access_token"]},
@@ -162,6 +148,21 @@ def test_signup_verify_login_me_and_logout_through_public_gateway(gateway_identi
     assert project_list.status_code == 200
     assert project_data["id"] in {item["id"] for item in project_list.json()["items"]}
 
+
+
+    logout = client.post(
+        "/api/identity/v1/auth/logout",
+        json={"refresh_token": login_session["refresh_token"]},
+    )
+    assert logout.status_code == 204
+
+    replay = client.post(
+        "/api/identity/v1/auth/refresh",
+        json={"refresh_token": login_session["refresh_token"]},
+    )
+    assert replay.status_code == 401
+
+ 
     with projects.db() as project_conn:
         stored_project = project_conn.execute(
             "SELECT owner_id,name FROM projects WHERE id=?",
