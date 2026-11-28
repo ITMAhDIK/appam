@@ -19,6 +19,7 @@
   const close = (element) => {
     if (!element) return;
     element.classList.remove("open");
+    if (element.id === "authModal") pendingAction = null;
     if (!$(".modal-backdrop.open")) document.body.style.overflow = "";
   };
 
@@ -35,6 +36,7 @@
   let authMode = "login";
   let authState = "credentials";
   let pendingChallenge = null;
+  let pendingAction = null;
   let project = { name: "", idea: "", model: "" };
 
   function authMessage(message, isError = false) {
@@ -95,6 +97,18 @@
     authMessage("");
   }
 
+  function resumePendingAction() {
+    const action = pendingAction;
+    pendingAction = null;
+    close($("#authModal"));
+    if (!action) return;
+    if (action.type === "create-project") {
+      open("ideaModal");
+    } else if (action.type === "billing" && action.planId) {
+      location.href = "./billing.html?plan=" + encodeURIComponent(action.planId);
+    }
+  }
+
   function readPendingChallenge() {
     try {
       pendingChallenge = JSON.parse(sessionStorage.getItem(pendingKey) || "null");
@@ -139,8 +153,8 @@
       });
       AppamAuth.saveSession(data);
       updateAuthButton();
-      close($("#authModal"));
       toast("با موفقیت وارد حساب شدی.");
+      resumePendingAction();
       return;
     }
 
@@ -194,8 +208,8 @@
     sessionStorage.removeItem(pendingKey);
     pendingChallenge = null;
     updateAuthButton();
-    close($("#authModal"));
     toast("حساب تو با موفقیت تأیید و وارد شد.");
+    resumePendingAction();
   }
 
   async function requestPasswordReset() {
@@ -258,8 +272,8 @@
       });
       AppamAuth.saveSession(session);
       updateAuthButton();
-      close($("#authModal"));
       toast("رمز عبور تغییر کرد و وارد حساب شدی.");
+      resumePendingAction();
     } catch (_) {
       authMessage("رمز عبور تغییر کرد. اکنون با رمز جدید وارد شو.");
     }
@@ -355,12 +369,14 @@
 
   const start = () => {
     if (!AppamAuth.hasSession()) {
+      pendingAction = { type: "create-project" };
       authMode = "login";
       setAuthView("credentials");
       open("authModal");
       authMessage("برای ساخت و ذخیره پروژه ابتدا وارد حساب شو.");
       return;
     }
+    pendingAction = null;
     open("ideaModal");
   };
   ["#startBtn", "#heroStart", "#featureStart", "#ctaStart"].forEach((selector) => {
@@ -375,6 +391,7 @@
       return;
     }
     if (!AppamAuth.hasSession()) {
+      pendingAction = { type: "billing", planId: button.dataset.plan };
       authMode = "login";
       setAuthView("credentials");
       open("authModal");
