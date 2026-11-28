@@ -156,6 +156,8 @@ services:
     profiles: ["android-runtime"]
     devices:
       - "/dev/kvm:/dev/kvm:rwm"
+    security_opt:
+      - seccomp=unconfined
     shm_size: 2gb
     expose: ["8008"]
     environment:
