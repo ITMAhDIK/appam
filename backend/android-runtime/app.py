@@ -435,9 +435,15 @@ async def start_session(session_id: str) -> sqlite3.Row:
         "-memory", str(EMULATOR_MEMORY_MB), "-cores", str(EMULATOR_CORES),
         "-no-snapshot", "-wipe-data", "-no-metrics",
     ]
+    emulator_env = {**os.environ, "ANDROID_AVD_HOME": str(AVD_HOME)}
+    if acceleration == "software":
+        # Android Emulator 37.3+ requires an explicit opt-in for slow TCG mode.
+        emulator_env["ANDROID_I_WANT_MY_TCG"] = "yes"
+    else:
+        emulator_env.pop("ANDROID_I_WANT_MY_TCG", None)
     process = await asyncio.create_subprocess_exec(
         *command, stdout=log_handle, stderr=asyncio.subprocess.STDOUT,
-        env={**os.environ, "ANDROID_AVD_HOME": str(AVD_HOME)}, start_new_session=True,
+        env=emulator_env, start_new_session=True,
     )
     processes[session_id] = {"process": process, "serial": serial, "log_handle": log_handle, "stream_clients": 0, "last_activity": time.monotonic()}
     try:
