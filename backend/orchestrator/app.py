@@ -325,8 +325,12 @@ async def studio_chat(project_id: str, payload: StudioChatRequest,
                VALUES(?,?,?,'user',?,'processing',?)""",
             (user_message_id, conversation_id, user["id"], payload.message, timestamp),
         )
-        conn.execute("UPDATE studio_conversations SET updated_at=? WHERE id=?",
-                     (timestamp, conversation_id))
+        conn.execute(
+            """UPDATE studio_conversations SET
+               title=CASE WHEN title='گفتگوی جدید' THEN ? ELSE title END, updated_at=?
+               WHERE id=?""",
+            (payload.message.strip()[:72], timestamp, conversation_id),
+        )
 
     if payload.mode == "chat":
         with db() as conn:
@@ -414,6 +418,17 @@ async def studio_chat(project_id: str, payload: StudioChatRequest,
         return fail(409, "The current workspace is empty; there are no source files for AI to edit.")
     if len(snapshot) > 100:
         return fail(413, "The current workspace is too large for a single AI edit request.")
+    with db() as conn:
+        previous_rows = conn.execute(
+            """SELECT role,content FROM studio_messages
+               WHERE conversation_id=? AND id<>? AND status='completed'
+               ORDER BY rowid DESC LIMIT 20""",
+            (conversation_id, user_message_id),
+        ).fetchall()
+    conversation_history = [
+        {"role": row["role"], "content": row["content"][:4000]}
+        for row in reversed(previous_rows)
+    ]
     context_files = []
     for path, item in snapshot.items():
         if not isinstance(item, dict) or not isinstance(item.get("content"), str):
@@ -436,7 +451,8 @@ async def studio_chat(project_id: str, payload: StudioChatRequest,
             project_name=project.get("name", "Appam project"),
             idea=instruction, selected_agents=["developer", "qa"], phase="execution",
             prior_outputs={"studio_context": {"existing_files": context_files,
-                "current_version_id": version_id, "requested_change": payload.message}})
+                "current_version_id": version_id, "requested_change": payload.message,
+                "conversation_history": conversation_history}})
     except AIConfigurationError as exc:
         return fail(503, str(exc))
     except AIProviderError as exc:
