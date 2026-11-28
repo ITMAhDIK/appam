@@ -49,12 +49,24 @@ def route_allowed(service:str,path:str,method:str)->bool:
   if path=="v1/projects": return method in ("GET","POST")
   if re.fullmatch(r"v1/projects/[A-Za-z0-9_-]{1,80}",path):
    return method in ("GET","PATCH","DELETE")
-  if re.fullmatch(r"v1/projects/[A-Za-z0-9_-]{1,80}/(files|versions)",path):
+  project_prefix=r"v1/projects/[A-Za-z0-9_-]{1,80}"
+  if re.fullmatch(project_prefix+r"/(files|versions)",path):
    return method in ("GET","POST")
+  if re.fullmatch(project_prefix+r"/versions/[A-Za-z0-9_-]{1,80}",path):
+   return method=="GET"
+  if re.fullmatch(project_prefix+r"/versions/[A-Za-z0-9_-]{1,80}/restore",path):
+   return method=="POST"
+  if re.fullmatch(project_prefix+r"/files/.+",path):
+   return method in ("GET","PUT","DELETE")
+  if re.fullmatch(project_prefix+r"/workspace/batch",path):
+   return method=="PUT"
   return False
  if service=="orchestrator":
   if path=="health": return method=="GET"
   if re.fullmatch(r"v1/projects/[A-Za-z0-9_-]{1,80}/chat",path): return method=="POST"
+  if re.fullmatch(r"v1/projects/[A-Za-z0-9_-]{1,80}/conversations",path): return method in ("GET","POST")
+  if re.fullmatch(r"v1/projects/[A-Za-z0-9_-]{1,80}/conversations/[A-Za-z0-9_-]{1,80}/messages",path):
+   return method=="GET"
   if path=="v1/plans": return method in ("GET","POST")
   match=re.fullmatch(r"v1/plans/([A-Za-z0-9_-]{1,80})(?:/(approve|changes))?",path)
   if match:
