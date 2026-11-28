@@ -29,6 +29,13 @@ def auth(user_id=None):
 def clients(tmp_path,monkeypatch):
     monkeypatch.setattr(orchestrator,"DATABASE_PATH",str(tmp_path/"orchestrator.sqlite3"))
     monkeypatch.setattr(projects_app,"DATABASE_PATH",str(tmp_path/"projects.sqlite3"))
+    async def fake_pipeline(*,project_name,idea,selected_agents,feedback="",model_hint="appam-managed"):
+        files=orchestrator.build_agent_files(project_name,idea,feedback)
+        return {"files":files,"agent_results":{"product":"Mock product brief","architect":"Mock architecture",
+          "uiux":"Mock UX","developer":{"file_count":len(files)},"qa":{"approved":True,"findings":[]}},
+          "provider_model":"test-model","execution_engine":"managed-openai-compatible",
+          "external_ai_provider_configured":True}
+    monkeypatch.setattr(orchestrator,"run_agent_pipeline",fake_pipeline)
     projects_app.init_db(); orchestrator.init_db()
     async def override_client():
         transport=httpx.ASGITransport(app=projects_app.app)
@@ -63,6 +70,9 @@ def test_approval_gate_applies_files_only_after_user_approval(clients):
     plan=response.json()["plan"]
     assert plan["state"]=="awaiting_approval" and len(plan["files"])==6
     assert response.json()["proposal"]["approval_required"] is True
+    assert response.json()["proposal"]["external_ai_provider_configured"] is True
+    assert response.json()["plan"]["provider_model"] == "test-model"
+    assert response.json()["plan"]["agent_results"]["qa"]["approved"] is True
     assert pc.get(f"/v1/projects/{pid}/files",headers=headers).json()["total"]==0
     applied=oc.post(f"/v1/plans/{plan['id']}/approve",headers=headers)
     assert applied.status_code==200 and applied.json()["plan"]["state"]=="applied"
