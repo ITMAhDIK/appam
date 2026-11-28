@@ -10,15 +10,29 @@ services:
       BUILD_URL: http://android-build:8005
       PREVIEW_URL: http://preview:8006
       ADMIN_URL: http://admin:8007
-      GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-*}
+      GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+      APP_ENV: ${APP_ENV:-development}
     depends_on: [identity, orchestrator, projects, billing, android-build, preview, admin]
+  identity-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: appam_identity
+      POSTGRES_USER: appam_identity
+      POSTGRES_PASSWORD: ${IDENTITY_POSTGRES_PASSWORD:-appam-local-dev-only}
+    volumes:
+      - identity_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appam_identity -d appam_identity"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
   identity:
     build: ./identity
-    ports: ["8001:8001"]
+    expose: ["8001"]
     environment:
       PORT: "8001"
       APP_ENV: ${APP_ENV:-development}
-      IDENTITY_DATABASE_PATH: /data/identity.sqlite3
+      IDENTITY_DATABASE_URL: postgresql://appam_identity:${IDENTITY_POSTGRES_PASSWORD:-appam-local-dev-only}@identity-db:5432/appam_identity
       IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
       IDENTITY_ACCESS_TTL_SECONDS: "900"
       IDENTITY_REFRESH_TTL_SECONDS: "2592000"
@@ -33,19 +47,10 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      IDENTITY_OTP_PEPPER: ${IDENTITY_OTP_PEPPER:-}
-      IDENTITY_OTP_TTL_SECONDS: ${IDENTITY_OTP_TTL_SECONDS:-600}
-      IDENTITY_OTP_RESEND_COOLDOWN_SECONDS: ${IDENTITY_OTP_RESEND_COOLDOWN_SECONDS:-60}
-      IDENTITY_PASSWORD_RESET_TTL_SECONDS: ${IDENTITY_PASSWORD_RESET_TTL_SECONDS:-600}
-      KAVENEGAR_API_KEY: ${KAVENEGAR_API_KEY:-}
-      KAVENEGAR_OTP_TEMPLATE: ${KAVENEGAR_OTP_TEMPLATE:-}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-    volumes:
-      - identity_data:/data
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+    depends_on:
+      identity-db:
+        condition: service_healthy
   orchestrator:
     build: ./orchestrator
     ports: ["8002:8002"]
@@ -160,7 +165,7 @@ volumes:
   admin_data:
   billing_data:
   preview_data:
-  identity_data:
+  identity_db_data:
   projects_data:
   orchestrator_data:
   android_build_data:
