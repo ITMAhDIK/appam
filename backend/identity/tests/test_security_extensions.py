@@ -1,0 +1,61 @@
+import app as identity
+import security_routes
+import otp_delivery
+import pytest
+from fastapi.testclient import TestClient
+
+@pytest.fixture()
+def recovery_client(tmp_path, monkeypatch):
+    path=str(tmp_path/"identity-recovery.sqlite3")
+    monkeypatch.setenv("APP_ENV","test")
+    monkeypatch.setenv("IDENTITY_DATABASE_PATH",path)
+    identity.DATABASE_PATH=path
+    security_routes.DB_PATH=path
+    identity.init_db()
+    with TestClient(identity.app) as client:
+        yield client
+
+def verified_user(client):
+    signup=client.post("/v1/auth/signup",json={
+        "phone_or_email":"recovery@example.com","password":"StrongPass123"})
+    assert signup.status_code==201
+    data=signup.json()
+    verified=client.post("/v1/auth/verify",json={
+        "challenge_id":data["challenge_id"],
+        "code":data["development_verification_code"]})
+    assert verified.status_code==200
+    return verified.json()
+
+def test_password_reset_changes_password_and_revokes_refresh(recovery_client,monkeypatch):
+    monkeypatch.setattr(otp_delivery,"deliver_otp",lambda **kwargs:None)
+    session=verified_user(recovery_client)
+    response=recovery_client.post("/v1/auth/password-reset/request",json={
+        "phone_or_email":"recovery@example.com"})
+    assert response.status_code==202
+    data=response.json()
+    reset=recovery_client.post("/v1/auth/password-reset/confirm",json={
+        "challenge_id":data["development_challenge_id"],
+        "code":data["development_verification_code"],
+        "new_password":"Replacement456"})
+    assert reset.status_code==200
+    assert reset.json()["sessions_revoked"] is True
+    assert recovery_client.post("/v1/auth/refresh",json={
+        "refresh_token":session["refresh_token"]}).status_code==401
+    assert recovery_client.post("/v1/auth/login",json={
+        "phone_or_email":"recovery@example.com","password":"Replacement456"}).status_code==200
+
+def test_password_reset_does_not_reveal_unknown_accounts(recovery_client):
+    response=recovery_client.post("/v1/auth/password-reset/request",json={
+        "phone_or_email":"unknown@example.com"})
+    assert response.status_code==202
+    assert response.json()=={"accepted":True}
+
+def test_password_reset_wrong_code_is_rejected(recovery_client,monkeypatch):
+    monkeypatch.setattr(otp_delivery,"deliver_otp",lambda **kwargs:None)
+    verified_user(recovery_client)
+    data=recovery_client.post("/v1/auth/password-reset/request",json={
+        "phone_or_email":"recovery@example.com"}).json()
+    response=recovery_client.post("/v1/auth/password-reset/confirm",json={
+        "challenge_id":data["development_challenge_id"],"code":"123456",
+        "new_password":"Replacement456"})
+    assert response.status_code==400
