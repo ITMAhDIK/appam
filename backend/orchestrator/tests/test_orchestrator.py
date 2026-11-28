@@ -43,12 +43,19 @@ def auth(user_id=None):
 def clients(tmp_path,monkeypatch):
     monkeypatch.setattr(orchestrator,"DATABASE_PATH",str(tmp_path/"orchestrator.sqlite3"))
     monkeypatch.setattr(projects_app,"DATABASE_PATH",str(tmp_path/"projects.sqlite3"))
-    async def fake_pipeline(*,project_name,idea,selected_agents,feedback="",model_hint="appam-managed"):
-        files=mock_generated_files(project_name,idea,feedback)
-        return {"files":files,"agent_results":{"product":"Mock product brief","architect":"Mock architecture",
-          "uiux":"Mock UX","developer":{"file_count":len(files)},"qa":{"approved":True,"findings":[]}},
-          "provider_model":"test-model","execution_engine":"managed-openai-compatible",
-          "external_ai_provider_configured":True}
+    pipeline_calls=[]
+    async def fake_pipeline(*,project_name,idea,selected_agents,feedback="",model_hint="appam-managed",
+                            phase="full",prior_outputs=None):
+        pipeline_calls.append(phase)
+        if phase=="planning":
+            files=[]
+            results={"product":"Mock product brief","architect":"Mock architecture","uiux":"Mock UX","_models":{"product":"test-model"}}
+        else:
+            files=mock_generated_files(project_name,idea,feedback)
+            results={"developer":{"file_count":len(files)},"qa":{"approved":True,"findings":[]},"_models":{"developer":"test-model","qa":"test-model"}}
+        return {"files":files,"agent_results":results,"provider_model":"test-model",
+          "execution_engine":"managed-openai-compatible","external_ai_provider_configured":True}
+    orchestrator._test_pipeline_calls=pipeline_calls
     monkeypatch.setattr(orchestrator,"run_agent_pipeline",fake_pipeline)
     projects_app.init_db(); orchestrator.init_db()
     async def override_client():
@@ -82,17 +89,20 @@ def test_approval_gate_applies_files_only_after_user_approval(clients):
       "idea":"A Persian family expense tracker with monthly reports"})
     assert response.status_code==201
     plan=response.json()["plan"]
-    assert plan["state"]=="awaiting_approval" and len(plan["files"])==6
+    assert plan["state"]=="awaiting_approval" and len(plan["files"])==0
     assert response.json()["proposal"]["approval_required"] is True
     assert response.json()["proposal"]["external_ai_provider_configured"] is True
     assert response.json()["plan"]["provider_model"] == "test-model"
-    assert response.json()["plan"]["agent_results"]["qa"]["approved"] is True
+    assert response.json()["plan"]["agent_results"]["product"] == "Mock product brief"
+    assert orchestrator._test_pipeline_calls == ["planning"]
     assert pc.get(f"/v1/projects/{pid}/files",headers=headers).json()["total"]==0
     applied=oc.post(f"/v1/plans/{plan['id']}/approve",headers=headers)
     assert applied.status_code==200 and applied.json()["plan"]["state"]=="applied"
+    assert orchestrator._test_pipeline_calls == ["planning","execution"]
+    assert applied.json()["plan"]["agent_results"]["qa"]["approved"] is True
     files=pc.get(f"/v1/projects/{pid}/files",headers=headers).json()
     assert files["total"]==6
-    main=next(x["path"] for x in plan["files"] if x["path"].endswith("MainActivity.kt"))
+    main=next(x["path"] for x in applied.json()["plan"]["files"] if x["path"].endswith("MainActivity.kt"))
     source=pc.get(f"/v1/projects/{pid}/files/{main}",headers=headers).json()["file"]["content"]
     assert "class MainActivity" in source and "com.appam.demoapp" in source
 
