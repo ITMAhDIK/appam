@@ -1,7 +1,7 @@
 """Appam Identity Service.
 
-SQLite is the local/dev persistence adapter. Replace it with PostgreSQL before
-multi-replica production deployment; JWT and refresh-token contracts remain stable.
+PostgreSQL is the deployed Identity store. SQLite is retained only for isolated
+local development and unit tests.
 """
 from __future__ import annotations
 
@@ -37,8 +37,15 @@ MAX_LOGIN_FAILURES = int(os.getenv("IDENTITY_MAX_LOGIN_FAILURES", "8"))
 LOGIN_WINDOW_SECONDS = int(os.getenv("IDENTITY_LOGIN_WINDOW_SECONDS", "900"))
 password_hash = PasswordHash.recommended()
 
-if APP_ENV == "production" and len(JWT_SECRET) < 32:
-    raise RuntimeError("IDENTITY_JWT_SECRET must contain at least 32 characters in production.")
+IDENTITY_DATABASE_URL = os.getenv("IDENTITY_DATABASE_URL", "").strip()
+
+if APP_ENV == "production":
+    if len(JWT_SECRET) < 32:
+        raise RuntimeError("IDENTITY_JWT_SECRET must contain at least 32 characters in production.")
+    if not IDENTITY_DATABASE_URL.startswith(("postgres://", "postgresql://")):
+        raise RuntimeError("Production Identity requires IDENTITY_DATABASE_URL pointing to PostgreSQL.")
+    if len(OTP_PEPPER) < 32 or OTP_PEPPER == JWT_SECRET:
+        raise RuntimeError("Production requires an independent IDENTITY_OTP_PEPPER of at least 32 characters.")
 if not JWT_SECRET:
     JWT_SECRET = "local-development-only-change-this-secret-before-deploying"
 
@@ -71,7 +78,7 @@ def normalize_contact(value: str) -> tuple[str, str]:
 
 def connect():
     return connect_database(
-        database_url=os.getenv("IDENTITY_DATABASE_URL"),
+        database_url=IDENTITY_DATABASE_URL,
         database_path=DATABASE_PATH,
     )
 
