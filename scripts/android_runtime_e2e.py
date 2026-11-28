@@ -64,8 +64,11 @@ async def main() -> None:
             else:
                 raise TimeoutError("Runtime session did not reach running state.")
             stream_url = args.base_url.replace("http://", "ws://").replace("https://", "wss://")
-            stream_url += f"/v1/runtime/sessions/{session_id}/stream?access_token={token}"
-            async with websockets.connect(stream_url, max_size=8 * 1024 * 1024, open_timeout=20) as socket:
+            stream_url += f"/v1/runtime/sessions/{session_id}/stream"
+            async with websockets.connect(
+                stream_url, max_size=8 * 1024 * 1024, open_timeout=20,
+                subprotocols=["appam.runtime", token],
+            ) as socket:
                 frame = None
                 for _ in range(20):
                     message = await asyncio.wait_for(socket.recv(), timeout=30)
