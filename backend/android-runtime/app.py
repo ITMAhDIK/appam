@@ -568,8 +568,11 @@ async def touch_input(serial: str, message: dict) -> dict:
 
 @app.websocket("/v1/runtime/sessions/{session_id}/stream")
 async def runtime_stream(websocket: WebSocket, session_id: str):
-    token = websocket.query_params.get("access_token", "")
+    protocols = [item.strip() for item in websocket.headers.get("sec-websocket-protocol", "").split(",") if item.strip()]
+    token = next((item for item in protocols if item != "appam.runtime"), "")
     try:
+        if "appam.runtime" not in protocols:
+            raise HTTPException(status_code=4401, detail="Runtime WebSocket subprotocol is required.")
         user = decode_access_token(token)
         row = owned_session(session_id, user["id"])
     except HTTPException as exc:
@@ -579,7 +582,7 @@ async def runtime_stream(websocket: WebSocket, session_id: str):
     if row["state"] != "running" or not runtime or runtime["process"].returncode is not None:
         await websocket.close(code=4409)
         return
-    await websocket.accept()
+    await websocket.accept(subprotocol="appam.runtime")
     serial = runtime["serial"]
 
     async def stream_frames():
