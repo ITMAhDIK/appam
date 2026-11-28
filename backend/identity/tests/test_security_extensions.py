@@ -7,8 +7,10 @@ from fastapi.testclient import TestClient
 @pytest.fixture()
 def recovery_client(tmp_path, monkeypatch):
     path=str(tmp_path/"identity-recovery.sqlite3")
+    monkeypatch.delenv("IDENTITY_DATABASE_URL",raising=False)
     monkeypatch.setenv("APP_ENV","test")
     monkeypatch.setenv("IDENTITY_DATABASE_PATH",path)
+    identity.IDENTITY_DATABASE_URL=""
     identity.DATABASE_PATH=path
     security_routes.DB_PATH=path
     identity.init_db()
