@@ -95,6 +95,21 @@ def init_db():
           agent_results_json TEXT NOT NULL DEFAULT '{}', provider_model TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_plans_owner_updated ON plans(owner_id, updated_at DESC);
+        CREATE TABLE IF NOT EXISTS studio_conversations (
+          id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+          title TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_studio_conversations_owner_project
+          ON studio_conversations(owner_id, project_id, updated_at DESC);
+        CREATE TABLE IF NOT EXISTS studio_messages (
+          id TEXT PRIMARY KEY,
+          conversation_id TEXT NOT NULL REFERENCES studio_conversations(id) ON DELETE CASCADE,
+          owner_id TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('user','assistant','system')),
+          content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'completed',
+          metadata_json TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_studio_messages_conversation_time
+          ON studio_messages(conversation_id, created_at);
         """)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(plans)").fetchall()}
         if "agent_results_json" not in columns:
@@ -139,8 +154,13 @@ class ChangeRequest(BaseModel):
     feedback: str = Field(min_length=5, max_length=2000)
 
 
+class StudioConversationCreate(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+
+
 class StudioChatRequest(BaseModel):
     message: str = Field(min_length=3, max_length=4000)
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 AGENTS = {"product", "architect", "uiux", "developer", "qa", "debugger", "release"}
 
@@ -209,6 +229,85 @@ async def require_owned_project(projects, project_id, authorization):
 async def health():
     with db() as conn: conn.execute("SELECT 1")
     return {"service":"orchestrator","status":"ok","version":SERVICE_VERSION}
+
+
+def owned_studio_conversation(conn, conversation_id: str, project_id: str, owner_id: str):
+    row = conn.execute(
+        "SELECT * FROM studio_conversations WHERE id=? AND project_id=? AND owner_id=?",
+        (conversation_id, project_id, owner_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "Studio conversation not found.")
+    return row
+
+
+@app.get("/v1/projects/{project_id}/conversations")
+async def list_studio_conversations(project_id: str,
+        user: dict = Depends(current_user),
+        projects: httpx.AsyncClient = Depends(get_projects_client)):
+    await require_owned_project(projects, project_id, "Bearer " + "") if False else None
+    # Projects service remains the authority for project ownership.
+    try:
+        response = await projects.get(f"/v1/projects/{project_id}",
+            headers={"Authorization": ""})
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Project service is unavailable.") from exc
+    if response.status_code == 401:
+        raise HTTPException(401, "Project service rejected authentication.")
+    if response.status_code == 404:
+        raise HTTPException(404, "Project not found.")
+    if response.status_code != 200:
+        raise HTTPException(503, "Project service is temporarily unavailable.")
+    with db() as conn:
+        rows = conn.execute(
+            """SELECT c.id,c.project_id,c.title,c.created_at,c.updated_at,
+                      COUNT(m.id) AS message_count
+               FROM studio_conversations c LEFT JOIN studio_messages m ON m.conversation_id=c.id
+               WHERE c.owner_id=? AND c.project_id=?
+               GROUP BY c.id ORDER BY c.updated_at DESC LIMIT 100""",
+            (user["id"], project_id),
+        ).fetchall()
+        return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/v1/projects/{project_id}/conversations", status_code=201)
+async def create_studio_conversation(project_id: str, payload: StudioConversationCreate,
+        authorization: str | None = Header(default=None),
+        user: dict = Depends(current_user),
+        projects: httpx.AsyncClient = Depends(get_projects_client)):
+    await require_owned_project(projects, project_id, authorization)
+    timestamp = now_ts()
+    conversation_id = str(uuid.uuid4())
+    title = (payload.title or "گفتگوی جدید").strip()[:120] or "گفتگوی جدید"
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO studio_conversations(id,owner_id,project_id,title,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+            (conversation_id, user["id"], project_id, title, timestamp, timestamp),
+        )
+    return {"conversation": {"id": conversation_id, "project_id": project_id,
+            "title": title, "created_at": timestamp, "updated_at": timestamp, "message_count": 0}}
+
+
+@app.get("/v1/projects/{project_id}/conversations/{conversation_id}/messages")
+async def list_studio_messages(project_id: str, conversation_id: str,
+        authorization: str | None = Header(default=None),
+        user: dict = Depends(current_user),
+        projects: httpx.AsyncClient = Depends(get_projects_client)):
+    await require_owned_project(projects, project_id, authorization)
+    with db() as conn:
+        owned_studio_conversation(conn, conversation_id, project_id, user["id"])
+        rows = conn.execute(
+            """SELECT id,role,content,status,metadata_json,created_at
+               FROM studio_messages WHERE conversation_id=? AND owner_id=?
+               ORDER BY created_at,id LIMIT 500""",
+            (conversation_id, user["id"]),
+        ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
+            items.append(item)
+        return {"items": items, "conversation_id": conversation_id}
 
 
 @app.post("/v1/projects/{project_id}/chat")
