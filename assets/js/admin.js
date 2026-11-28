@@ -2,7 +2,6 @@
   "use strict";
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
-  const API = ((window.APPAM_CONFIG&&window.APPAM_CONFIG.apiBase)||localStorage.getItem("appam.apiBase")||"").replace(/\/+$/, "");
   let accessToken = sessionStorage.getItem("appam.adminAccessToken") ||
     (window.AppamAuth&&window.AppamAuth.getAccessToken()) || sessionStorage.getItem("appam.accessToken") || "";
   let currentTab = "overview";
