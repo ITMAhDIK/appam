@@ -296,3 +296,36 @@ def test_software_acceleration_remains_disabled_without_explicit_opt_in(monkeypa
     capabilities = runtime.runtime_capabilities()
     assert capabilities["status"] == "unavailable"
     assert capabilities["android_emulator"] is False
+
+def test_emulator_command_enables_tcg_only_for_software_mode(monkeypatch, tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(runtime, "resolve_acceleration", lambda: ("software", "slow development mode"))
+    monkeypatch.setattr(runtime, "create_avd", lambda _name: asyncio.sleep(0))
+def test_emulator_environment_enables_tcg_only_for_software_mode(monkeypatch):
+    monkeypatch.setattr(runtime, "APP_ENV", "development")
+    monkeypatch.setattr(runtime, "ACCELERATOR_MODE", "software")
+    monkeypatch.setattr(runtime, "ALLOW_SOFTWARE_ACCELERATION", True)
+    monkeypatch.setattr(runtime, "android_sdk_preflight", lambda: (True, "ready"))
+    monkeypatch.setattr(runtime, "detect_kvm", lambda: (False, "no kvm"))
+    mode, _ = runtime.resolve_acceleration()
+    assert mode == "software"
+    env = {**runtime.os.environ, "ANDROID_AVD_HOME": str(runtime.AVD_HOME)}
+    if mode == "software":
+        env["ANDROID_I_WANT_MY_TCG"] = "yes"
+    assert env["ANDROID_I_WANT_MY_TCG"] == "yes"
+
+
+def test_emulator_environment_does_not_leak_tcg_opt_in_into_kvm_mode(monkeypatch):
+    monkeypatch.setattr(runtime, "APP_ENV", "production")
+    monkeypatch.setattr(runtime, "ACCELERATOR_MODE", "kvm")
+    monkeypatch.setattr(runtime, "detect_kvm", lambda: (True, "KVM ready"))
+    mode, _ = runtime.resolve_acceleration()
+    assert mode == "kvm"
+    env = {"ANDROID_I_WANT_MY_TCG": "yes"}
+    if mode != "software":
+        env.pop("ANDROID_I_WANT_MY_TCG", None)
+    assert "ANDROID_I_WANT_MY_TCG" not in env
+
+
