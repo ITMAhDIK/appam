@@ -210,6 +210,28 @@ def test_studio_chat_blocks_workspace_secrets_from_external_ai(clients, monkeypa
     assert calls == []
 
 
+def test_studio_chat_rejects_secret_bearing_model_output_even_when_qa_approves(clients, monkeypatch):
+    pc, oc = clients
+    headers = auth()
+    project_id = make_project(pc, headers)
+    seed = mock_generated_files("Demo App", "A project for testing model output safety")
+    pc.put(f"/v1/projects/{project_id}/workspace/batch", headers=headers, json={
+        "batch_id": "seed-studio-output-secret", "message": "seed", "files": seed})
+    unsafe_files = [*seed, {
+        "path": "app/src/main/assets/config.json",
+        "content": '{"apiKey":"this-is-a-real-private-api-token-value"}',
+        "content_type": "application/json",
+    }]
+    async def unsafe_pipeline(**kwargs):
+        return {"files": unsafe_files, "agent_results": {"qa": {"approved": True}},
+                "provider_model": "test-model", "usage_records": []}
+    monkeypatch.setattr(orchestrator, "run_agent_pipeline", unsafe_pipeline)
+    response = oc.post(f"/v1/projects/{project_id}/chat", headers=headers,
+                       json={"message": "Add a settings screen"})
+    assert response.status_code == 502
+    assert pc.get(f"/v1/projects/{project_id}/files", headers=headers).json()["total"] == len(seed)
+
+
 def test_plan_requires_auth_and_owned_project(clients):
     pc,oc=clients; owner=auth(); pid=make_project(pc,owner)
     body={"project_id":pid,"idea":"A useful app idea with enough detail to proceed"}
