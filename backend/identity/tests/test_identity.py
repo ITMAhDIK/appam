@@ -170,3 +170,127 @@ def test_refresh_token_is_opaque_and_not_stored_in_plaintext(client):
         row = conn.execute("SELECT token_hash FROM refresh_tokens").fetchone()
     assert row["token_hash"] != raw
     assert len(row["token_hash"]) == 64
+
+
+def make_admin(identity):
+    with identity.db() as conn:
+        admin_id = "admin-" + str(__import__("uuid").uuid4())
+        conn.execute(
+            "INSERT INTO users(id,contact_type,contact,password_hash,is_verified,is_active,created_at,updated_at) VALUES(?,?,?,?,1,1,1,1)",
+            (admin_id, "email", admin_id + "@example.com",
+             identity.password_hash.hash("AdminPassword123")),
+        )
+        role_id = conn.execute("SELECT id FROM roles WHERE name='admin'").fetchone()["id"]
+        conn.execute("INSERT INTO user_roles(user_id,role_id) VALUES(?,?)", (admin_id, role_id))
+        user = conn.execute("SELECT * FROM users WHERE id=?", (admin_id,)).fetchone()
+        token = identity.issue_access_token(user, ["admin", "user"])
+    return admin_id, {"Authorization": "Bearer " + token}
+
+
+def test_verification_code_is_single_use_and_expires(client, monkeypatch):
+    c, identity = client
+    session = signup_and_verify(c, "once@example.com")
+    challenge = c.post("/v1/auth/signup", json={
+        "phone_or_email": "expired@example.com", "password": "StrongPass123"
+    }).json()
+    monkeypatch.setattr(identity, "now_ts", lambda: int(time.time()) + identity.OTP_TTL_SECONDS + 5)
+    expired = c.post("/v1/auth/verify", json={
+        "challenge_id": challenge["challenge_id"],
+        "code": challenge["development_verification_code"],
+    })
+    assert expired.status_code == 400
+    monkeypatch.undo()
+    replay = c.post("/v1/auth/verify", json={
+        "challenge_id": session["user"]["id"], "code": "000000"
+    })
+    assert replay.status_code == 400
+
+
+def test_access_token_rejects_expired_and_missing_subject(client):
+    import time
+    import jwt
+    c, identity = client
+    expired = jwt.encode({
+        "sub": "nobody", "iss": "appam-identity", "iat": int(time.time()) - 100,
+        "exp": int(time.time()) - 1, "type": "access",
+    }, identity.JWT_SECRET, algorithm="HS256")
+    missing_sub = jwt.encode({
+        "iss": "appam-identity", "iat": int(time.time()),
+        "exp": int(time.time()) + 300, "type": "access",
+    }, identity.JWT_SECRET, algorithm="HS256")
+    assert c.get("/v1/auth/me", headers={"Authorization": "Bearer " + expired}).status_code == 401
+    assert c.get("/v1/auth/me", headers={"Authorization": "Bearer " + missing_sub}).status_code == 401
+
+
+def test_deactivated_account_cannot_use_existing_access_or_login(client):
+    c, identity = client
+    session = signup_and_verify(c, "inactive@example.com")
+    with identity.db() as conn:
+        conn.execute("UPDATE users SET is_active=0 WHERE id=?", (session["user"]["id"],))
+    headers = {"Authorization": "Bearer " + session["access_token"]}
+    assert c.get("/v1/auth/me", headers=headers).status_code == 401
+    assert c.post("/v1/auth/login", json={
+        "phone_or_email": "inactive@example.com", "password": "StrongPass123"
+    }).status_code == 401
+    assert c.post("/v1/auth/refresh", json={
+        "refresh_token": session["refresh_token"]
+    }).status_code == 401
+
+
+def test_admin_can_deactivate_and_reactivate_user_but_not_self(client):
+    c, identity = client
+    session = signup_and_verify(c, "managed@example.com")
+    user_id = session["user"]["id"]
+    admin_id, admin_headers = make_admin(identity)
+    assert c.patch(f"/v1/users/{user_id}/status", headers=admin_headers,
+                   json={"is_active": False}).json()["is_active"] is False
+    assert c.get("/v1/auth/me", headers={
+        "Authorization": "Bearer " + session["access_token"]
+    }).status_code == 401
+    assert c.patch(f"/v1/users/{user_id}/status", headers=admin_headers,
+                   json={"is_active": True}).status_code == 200
+    assert c.patch(f"/v1/users/{admin_id}/status", headers=admin_headers,
+                   json={"is_active": False}).status_code == 400
+    assert c.patch(f"/v1/users/unknown/status", headers=admin_headers,
+                   json={"is_active": False}).status_code == 404
+
+
+def test_last_admin_cannot_be_removed_and_unknown_role_is_rejected(client):
+    c, identity = client
+    admin_id, headers = make_admin(identity)
+    assert c.delete(f"/v1/users/{admin_id}/role/admin", headers=headers).status_code == 400
+    with identity.db() as conn:
+        second_id = "second-admin"
+        conn.execute(
+            "INSERT INTO users(id,contact_type,contact,password_hash,is_verified,is_active,created_at,updated_at) VALUES(?,?,?,?,1,1,1,1)",
+            (second_id, "email", "second-admin@example.com",
+             identity.password_hash.hash("AdminPassword123")),
+        )
+        role_id = conn.execute("SELECT id FROM roles WHERE name='admin'").fetchone()["id"]
+        conn.execute("INSERT INTO user_roles(user_id,role_id) VALUES(?,?)", (second_id, role_id))
+    assert c.delete(f"/v1/users/{second_id}/role/admin", headers=headers).status_code == 200
+    assert c.delete(f"/v1/users/{second_id}/role/owner", headers=headers).status_code == 422
+    assert c.delete("/v1/users/missing/role/user", headers=headers).status_code == 404
+
+
+def test_signup_normalizes_email_and_rejects_invalid_contacts(client):
+    c, identity = client
+    result = c.post("/v1/auth/signup", json={
+        "phone_or_email": "  Person@Example.COM  ", "password": "StrongPass123"
+    })
+    assert result.status_code == 201
+    assert result.json()["contact"] == "person@example.com"
+    assert c.post("/v1/auth/signup", json={
+        "phone_or_email": "not-an-email", "password": "StrongPass123"
+    }).status_code == 422
+    assert identity.normalize_contact("+989121234567") == ("phone", "09121234567")
+
+
+def test_production_signup_never_returns_development_otp(client, monkeypatch):
+    c, identity = client
+    monkeypatch.setattr(identity, "APP_ENV", "production")
+    result = c.post("/v1/auth/signup", json={
+        "phone_or_email": "production@example.com", "password": "StrongPass123"
+    })
+    assert result.status_code == 201
+    assert "development_verification_code" not in result.json()
