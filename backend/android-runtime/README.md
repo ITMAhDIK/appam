@@ -17,7 +17,7 @@ Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. The `android-runt
 
 1. Provision a Linux worker with Intel VT-x or AMD-V exposed to the host and the KVM kernel module loaded.
 2. Confirm `/dev/kvm` exists and is readable/writable by the container runtime.
-3. Label only that worker: `kubectl label node <node-name> appam.io/kvm=true`. Add the matching `appam.io/kvm:NoSchedule` taint if dedicated placement is required.
+3. Run `scripts/prepare_android_kvm_node.sh <node-name>` against the intended cluster. It verifies `/dev/kvm` from a privileged probe scheduled on that exact worker, then applies the `appam.io/kvm=true` label and `appam.io/kvm=true:NoSchedule` taint.
 4. Build and publish `ghcr.io/itmahdik/appam-android-runtime:<tag>`, create the `appam-runtime-secrets` Secret with key `identity-jwt-secret` containing the exact Identity JWT secret, then review and apply `kubernetes/deployment.yaml`.
 5. Configure Gateway's `ANDROID_RUNTIME_URL` as `http://android-runtime.appam-runtime.svc.cluster.local:8008`. Runtime's `BUILD_URL` is already set to `http://android-build.appam-builds.svc.cluster.local:8005`, matching the separate Build Service namespace.
 
@@ -40,7 +40,7 @@ To deploy, run the manual `Deploy Android Runtime to Production` workflow and ex
 
 ## API contract
 
-- `GET /v1/runtime/capabilities`: reports all emulator capabilities as true only when the Emulator binary, ADB, AVD Manager, AAPT, Android 36 x86_64 Google APIs system image, readable/writable `/dev/kvm`, and `emulator -accel-check` are all healthy.
+- `GET /v1/runtime/capabilities`: reports hardware acceleration separately from emulator readiness. In Production, the Emulator binary, ADB, AVD Manager, AAPT, Android 36 x86_64 Google APIs system image, readable/writable `/dev/kvm`, and `emulator -accel-check` must all pass. In Development, TCG software mode is available only when explicitly enabled; Android Emulator 37.3+ also receives `ANDROID_I_WANT_MY_TCG=yes` in that mode.
 - `POST /v1/runtime/sessions`: accepts `{project_id, build_id}` JSON and requires a valid Identity access token. Runtime then calls the owner-scoped Build Service with that same token, verifies project identity, successful state, artifact size and SHA-256, and downloads the artifact itself. Clients cannot upload arbitrary APKs or forge build IDs.
 - `GET /v1/runtime/sessions/{id}` and `DELETE /v1/runtime/sessions/{id}`: owner-scoped session status and stop.
 - `WS /v1/runtime/sessions/{id}/stream`: binary JPEG frames and JSON `tap`/`swipe` commands. The browser sends the Identity access token in the first WebSocket data message; no bearer token is put in the URL or handshake headers, and the service sends no frames before authentication succeeds.
