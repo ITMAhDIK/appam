@@ -158,6 +158,18 @@ def android_sdk_preflight() -> tuple[bool, str]:
     return True, "Android SDK and Android 36 emulator image are available."
 
 
+def emulator_environment(acceleration: str) -> dict[str, str]:
+    if acceleration not in ("kvm", "software"):
+        raise ValueError("Unsupported Android Emulator acceleration mode.")
+    env = {**os.environ, "ANDROID_AVD_HOME": str(AVD_HOME)}
+    if acceleration == "software":
+        # Android Emulator 37.3+ requires an explicit opt-in for slow TCG mode.
+        env["ANDROID_I_WANT_MY_TCG"] = "yes"
+    else:
+        env.pop("ANDROID_I_WANT_MY_TCG", None)
+    return env
+
+
 def detect_kvm() -> tuple[bool, str]:
     sdk_ready, sdk_detail = android_sdk_preflight()
     if not sdk_ready:
@@ -435,15 +447,9 @@ async def start_session(session_id: str) -> sqlite3.Row:
         "-memory", str(EMULATOR_MEMORY_MB), "-cores", str(EMULATOR_CORES),
         "-no-snapshot", "-wipe-data", "-no-metrics",
     ]
-    emulator_env = {**os.environ, "ANDROID_AVD_HOME": str(AVD_HOME)}
-    if acceleration == "software":
-        # Android Emulator 37.3+ requires an explicit opt-in for slow TCG mode.
-        emulator_env["ANDROID_I_WANT_MY_TCG"] = "yes"
-    else:
-        emulator_env.pop("ANDROID_I_WANT_MY_TCG", None)
     process = await asyncio.create_subprocess_exec(
         *command, stdout=log_handle, stderr=asyncio.subprocess.STDOUT,
-        env=emulator_env, start_new_session=True,
+        env=emulator_environment(acceleration), start_new_session=True,
     )
     processes[session_id] = {"process": process, "serial": serial, "log_handle": log_handle, "stream_clients": 0, "last_activity": time.monotonic()}
     try:
