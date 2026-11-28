@@ -42,3 +42,29 @@
 .emulator-unavailable button{margin-top:12px;border:1px solid #8a7042;border-radius:6px;background:#382d1c;color:#f2d6a0;padding:7px 12px;font-size:9px;cursor:pointer}
 .preview-stage.emulator-mode .android-phone{display:none}
 .preview-stage.emulator-mode{display:block;padding:12px;overflow:auto}
+
+
+.runtime-viewport{
+ position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;
+ justify-content:center;gap:8px;width:100%;height:100%;min-height:0;padding:14px;
+}
+.runtime-viewport[hidden]{display:none}
+#runtimeScreen{
+ display:block;width:auto;height:auto;max-width:min(100%,420px);max-height:calc(100% - 42px);
+ aspect-ratio:9/16;object-fit:contain;background:#03070d;border:5px solid #33445f;
+ border-radius:22px;box-shadow:0 18px 55px #000a;touch-action:none;user-select:none;
+}
+.runtime-screen-footer{
+ display:flex;align-items:center;justify-content:space-between;gap:12px;width:min(100%,420px);
+ color:#a9b8cf;font-size:9px;
+}
+.runtime-screen-footer button{
+ border:1px solid #80534d;border-radius:6px;background:#2b1b1b;color:#ffd0c8;
+ padding:6px 10px;font-size:9px;cursor:pointer;
+}
+#runEmulatorBtn{border-color:#527b70;color:#a9f0d3}
+#runEmulatorBtn:disabled{opacity:.5;cursor:wait}
+@media(max-width:900px){
+ .runtime-viewport{padding:8px}
+ #runtimeScreen{max-width:min(100%,360px);max-height:calc(100% - 38px)}
+}
