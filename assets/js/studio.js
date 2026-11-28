@@ -19,99 +19,36 @@
  function authHeaders(){return {"Authorization":"Bearer "+(window.AppamAuth.getAccessToken()||token),"Content-Type":"application/json"};}
  async function api(path,options={}){if(!window.AppamAuth)throw new Error("Auth client is unavailable.");const data=await window.AppamAuth.request("preview",path,options);return {ok:true,status:200,json:async()=>data,text:async()=>typeof data==="string"?data:JSON.stringify(data)};}
  async function serviceApi(service,path,options={}){if(!window.AppamAuth)throw new Error("Auth client is unavailable.");return window.AppamAuth.request(service,path,options);}
- async function assertBuildServiceReady(){
-  const health=await serviceApi("build","health");
-  if(!health||health.status!=="ok"||health.executor!=="kubernetes"){
-   const reason=health&&health.status==="degraded"
-    ?"سرویس Build اجرا شده اما Kubernetes Worker یا تنظیمات ذخیره‌سازی آن آماده نیست."
-    :"سرویس Build وضعیت آماده اعلام نکرد.";
-   throw new Error(reason+" ساخت APK آغاز نشد؛ هیچ فایل ساختگی تحویل داده نمی‌شود.");
-  }
-  return health;
- }
- async function resolveBuildVersion(){
-  if(selectedVersionId)return selectedVersionId;
-  if(!projectId)throw new Error("شناسه پروژه در آدرس Studio موجود نیست.");
-  const data=await serviceApi("projects","v1/projects/"+encodeURIComponent(projectId)+"/versions?limit=1");
-  const latest=data&&data.items&&data.items[0];
-  if(!latest||!latest.id)throw new Error("نسخه‌ای از پروژه برای ساخت APK پیدا نشد.");
-  selectedVersionId=latest.id;
-  return selectedVersionId;
- }
- async function downloadBuildArtifact(buildId){
-  const response=await window.AppamAuth.requestRaw("build","v1/builds/"+encodeURIComponent(buildId)+"/artifact");
-  const contentType=response.headers.get("content-type")||"";
-  if(!contentType.includes("application/vnd.android.package-archive"))throw new Error("پاسخ Build Service فایل APK معتبر نیست.");
-  const blob=await response.blob();
-  if(!blob||blob.size<=0)throw new Error("فایل APK خالی است و قابل دانلود نیست.");
-  const objectUrl=URL.createObjectURL(blob);
-  const link=document.createElement("a");
-  link.href=objectUrl;link.download="app-debug.apk";document.body.append(link);link.click();link.remove();
-  setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
-  toast("دانلود APK آغاز شد.");
- }
- async function pollBuild(buildId){
-  let lastLogs="",attempts=0;
-  const terminal=new Set(["succeeded","failed","timed_out","cancelled"]);
-  while(attempts<600){
-   await new Promise(resolve=>setTimeout(resolve,3000));attempts++;
-   const data=await serviceApi("build","v1/builds/"+encodeURIComponent(buildId));
-   const build=data.build||data;
-   const labels={queued:"در صف ساخت",running:"در حال ساخت APK",succeeded:"ساخت موفق",failed:"ساخت ناموفق",timed_out:"زمان ساخت به پایان رسید",cancelled:"ساخت لغو شد"};
-   setPreviewStatus(labels[build.status]||"وضعیت ساخت: "+build.status,build.status==="succeeded");
-   if(build.status==="succeeded"){
-    if(!build.artifact||!Number(build.artifact.size_bytes)||! /^[a-f0-9]{64}$/i.test(String(build.artifact.sha256||"")))
-     throw new Error("Build Service موفقیت را اعلام کرد اما مشخصات معتبر APK برنگرداند.");
-    logs("Android Build completed. APK size: "+Number(build.artifact.size_bytes).toLocaleString("en-US")+" bytes · SHA-256: "+build.artifact.sha256,"log-success");
-    $("#downloadBuild").hidden=false;
-    $("#downloadBuild").onclick=()=>downloadBuildArtifact(buildId).catch(error=>toast("دانلود APK ناموفق بود: "+error.message));
-    $("#buildBtn").disabled=false;$("#buildBtn").textContent="ساخت APK دوباره ↓";
-    return build;
-   }
-   if(terminal.has(build.status)){
-    logs("Android Build "+build.status+": "+(build.error||"بدون جزئیات خطا"),"log-warn");
-    $("#buildBtn").disabled=false;$("#buildBtn").textContent="تلاش دوباره برای ساخت APK";
-    throw new Error("ساخت APK با وضعیت "+build.status+" متوقف شد: "+(build.error||"جزئیات بیشتری موجود نیست."));
-   }
-   if(attempts%3===0){
+ const androidBuildClient=window.AppamAndroidBuild.create({
+  auth:window.AppamAuth,
+  getProjectId:()=>projectId,
+  getVersionId:()=>selectedVersionId,
+  setVersionId:value=>{selectedVersionId=value;},
+  isSourceDirty:()=>$("#sourceEditorContent").dataset.dirty==="true",
+  saveCurrentSourceFile:options=>saveCurrentSourceFile(options),
+  onButton:(disabled,label)=>{$("#buildBtn").disabled=disabled;$("#buildBtn").textContent=label;},
+  onDownloadHidden:()=>{$("#downloadBuild").hidden=true;},
+  onDownloadAvailable:(buildId,artifact)=>{
+   const button=$("#downloadBuild");
+   button.hidden=false;
+   button.onclick=async()=>{
     try{
-     const logData=await serviceApi("build","v1/builds/"+encodeURIComponent(buildId)+"/logs");
-     const textValue=String(logData.logs||"");
-     if(textValue&&textValue!==lastLogs){const delta=textValue.startsWith(lastLogs)?textValue.slice(lastLogs.length):textValue;lastLogs=textValue;if(delta.trim())logs(delta.trim().slice(-5000),"log-info");}
-    }catch(error){logs("Build log polling: "+error.message,"log-warn");}
-   }
-  }
-  $("#buildBtn").disabled=false;$("#buildBtn").textContent="مشاهده وضعیت ساخت";
-  throw new Error("مهلت انتظار برای ساخت APK به پایان رسید؛ وضعیت ساخت را در گزارش‌ها بررسی کن.");
- }
+     const blob=await androidBuildClient.downloadArtifact(buildId,artifact);
+     const objectUrl=URL.createObjectURL(blob);
+     const link=document.createElement("a");
+     link.href=objectUrl;link.download="app-debug.apk";document.body.append(link);link.click();link.remove();
+     window.setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
+     toast("دانلود APK آغاز شد.");
+    }catch(error){toast("دانلود APK ناموفق بود: "+error.message);}
+   };
+  },
+  onPreviewStatus:(label,ok)=>setPreviewStatus(label,ok),
+  onLog:(message,kind)=>logs(message,kind),
+  onToast:message=>toast(message)
+ });
  async function startAndroidBuild(){
-  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){toast("برای ساخت APK باید وارد حساب شوی.");return;}
-  const button=$("#buildBtn");
-  button.disabled=true;button.textContent="در حال بررسی سرویس ساخت…";$("#downloadBuild").hidden=true;
-  try{
-   if($("#sourceEditorContent").dataset.dirty==="true"){
-    logs("Unsaved source changes detected; creating a new immutable Workspace version before building.","log-info");
-    await saveCurrentSourceFile({silent:true});
-   }
-   await assertBuildServiceReady();
-   const versionId=await resolveBuildVersion();
-   const created=await serviceApi("build","v1/builds",{
-    method:"POST",
-    body:JSON.stringify({project_id:projectId,project_version_id:versionId,variant:"debug",platform:"android"})
-   });
-   const buildId=created&&created.id;
-   if(!buildId)throw new Error("سرویس Build شناسه درخواست را برنگرداند.");
-   logs("Android Build queued · "+buildId,"log-success");
-   button.textContent="در حال ساخت APK…";
-   await pollBuild(buildId);
-  }catch(error){
-   logs("Android Build request failed: "+error.message,"log-warn");
-   const message=/API Gateway|apiBase|آدرس API/i.test(error.message)
-    ?"آدرس API Gateway برای نسخه وب تنظیم نشده است؛ متغیر APPAM_API_BASE در تنظیمات مخزن GitHub را بررسی کن."
-    :error.message;
-   toast("ساخت APK انجام نشد: "+message);
-   button.disabled=false;button.textContent="تلاش دوباره برای ساخت APK";
-  }
+  try{await androidBuildClient.start();}
+  catch(_error){/* The shared client has already reported the failure and reset the button. */}
  }
  function setPreviewStatus(label,ok=true){$("#previewStatusText").textContent=label;$("#previewStatusDot").style.background=ok?"#52d6a0":"#edc879";}
  let runtimeCapabilities=null,runtimeSession=null,runtimeSocket=null,runtimePointer=null;

@@ -6,6 +6,7 @@
 })(typeof window !== "undefined" ? window : globalThis, function () {
   "use strict";
 
+  const globalObject = typeof window !== "undefined" ? window : globalThis;
   const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
   const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
   const STATUS_LABELS = Object.freeze({
@@ -24,11 +25,11 @@
 
   function createAndroidBuildClient(options) {
     const opts = options || {};
-    const auth = opts.auth || (root.AppamAuth || null);
+    const auth = opts.auth || globalObject.AppamAuth || null;
     const wait = opts.sleep || (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)));
     const pollIntervalMs = Number.isInteger(opts.pollIntervalMs) ? opts.pollIntervalMs : 3000;
     const maxPollAttempts = Number.isInteger(opts.maxPollAttempts) ? opts.maxPollAttempts : 600;
-    const cryptoProvider = opts.crypto || root.crypto;
+    const cryptoProvider = opts.crypto || globalObject.crypto;
     const getProjectId = opts.getProjectId || (() => "");
     const getVersionId = opts.getVersionId || (() => "");
     const setVersionId = opts.setVersionId || (() => {});
