@@ -180,8 +180,10 @@ async def fetch_project_snapshot(
     if project_response.status_code != 200:
         map_project_error(project_response.status_code)
     try:
-        project = project_response.json()["project"]
-        selected_version = version_id or project["latest_version"]["id"]
+        project_payload = project_response.json()
+        project = project_payload["project"]
+        latest_version = project_payload.get("latest_version") or project.get("latest_version")
+        selected_version = version_id or (latest_version or {}).get("id")
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="Project service returned invalid project metadata.") from exc
     if not selected_version:

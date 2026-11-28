@@ -60,10 +60,10 @@ class FakeProjects:
         if headers.get("Authorization") != token()["Authorization"]:
             return Response(404, {})
         if path == "/v1/projects/project-1":
-            return Response(200, {"project": {
-                "id": "project-1", "name": "My App",
+            return Response(200, {
+                "project": {"id": "project-1", "name": "My App"},
                 "latest_version": {"id": self.latest},
-            }})
+            })
         prefix = "/v1/projects/project-1/versions/"
         if path.startswith(prefix):
             version_id = path[len(prefix):]
