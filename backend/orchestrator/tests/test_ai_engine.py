@@ -230,6 +230,14 @@ def test_product_plan_validator_rejects_bad_feature_and_empty_sections():
         "assumptions": [], "open_questions": [],
     }
     assert ai_engine._validate_product_plan(valid) == valid
+
+    # App names are concise labels; do not apply prose-length validation to them.
+    short_name = {**valid, "app_name": "خرج‌یار"}
+    assert ai_engine._validate_product_plan(short_name)["app_name"] == "خرج‌یار"
+    for invalid_name in ("", " ", "x" * 81):
+        with pytest.raises(ai_engine.AgentOutputError, match="app_name"):
+            ai_engine._validate_product_plan({**valid, "app_name": invalid_name})
+
     invalid = {**valid, "mvp_features": []}
     with pytest.raises(ai_engine.AgentOutputError, match="mvp_features"):
         ai_engine._validate_product_plan(invalid)
