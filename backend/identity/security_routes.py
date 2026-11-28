@@ -32,7 +32,7 @@ def normalize(value):
     if "@" in value:
         contact=value.lower()
         import re
-        if not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", contact):
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", contact):
             raise ValueError("Invalid email address")
         return "email",contact
     digits=ascii_digits(value)
