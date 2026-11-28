@@ -21,7 +21,15 @@ class FakeAsyncClient:
     def __init__(self, *args, **kwargs):
         pass
     def build_request(self, method, url, **kwargs):
-        return SimpleNamespace(method=method, url=url, kwargs=kwargs)
+        # Mirror the httpx.Request.headers interface while retaining kwargs
+        # for assertions against request content and proxy options.
+        forwarded_headers = kwargs.get("headers") or {}
+        return SimpleNamespace(
+            method=method,
+            url=url,
+            kwargs=kwargs,
+            headers=forwarded_headers,
+        )
     async def send(self, request, stream=True):
         self.requests.append(request)
         return FakeUpstreamResponse()
