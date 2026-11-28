@@ -74,15 +74,21 @@ def test_touch_coordinates_are_normalized_and_bounded():
             raise AssertionError(f"Invalid touch coordinate was accepted: {invalid!r}")
 
 
-def test_apk_upload_is_rejected_until_real_kvm_is_available(tmp_path, monkeypatch):
+def test_runtime_session_rejected_until_real_kvm_available_and_arbitrary_apk_is_not_accepted(tmp_path, monkeypatch):
     c = client(tmp_path, monkeypatch)
     monkeypatch.setattr(runtime, "detect_kvm", lambda: (False, "KVM unavailable."))
     response = c.post(
-        "/v1/runtime/sessions", headers={
-            **auth(), "Content-Type": "application/vnd.android.package-archive",
-            "X-Appam-Project-Id": "project-1", "X-Appam-Build-Id": "build-1",
-        }, content=b"not-an-apk",
+        "/v1/runtime/sessions",
+        headers=auth(),
+        json={"project_id": "project-1", "build_id": "build-1"},
     )
     assert response.status_code == 503
     assert "KVM unavailable" in response.text
+
+    arbitrary_upload = c.post(
+        "/v1/runtime/sessions",
+        headers={**auth(), "Content-Type": "application/vnd.android.package-archive"},
+        content=b"not-an-apk",
+    )
+    assert arbitrary_upload.status_code == 422
     c.close()
