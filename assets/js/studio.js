@@ -143,14 +143,13 @@
  function runtimeWebSocketUrl(sessionId){
   const address=new URL(apiBase+"/runtime/v1/runtime/sessions/"+encodeURIComponent(sessionId)+"/stream",location.href);
   address.protocol=address.protocol==="https:"?"wss:":"ws:";
-  address.searchParams.set("access_token",window.AppamAuth.getAccessToken());
   return address.toString();
  }
  async function connectRuntimeStream(sessionId){
   if(runtimeSocket){runtimeSocket.close();runtimeSocket=null;}
   const canvas=$("#runtimeScreen"),context=canvas.getContext("2d");
   $("#runtimeStreamStatus").textContent="در حال اتصال به تصویر زنده…";
-  const socket=new WebSocket(runtimeWebSocketUrl(sessionId));
+  const socket=new WebSocket(runtimeWebSocketUrl(sessionId),["appam.runtime",window.AppamAuth.getAccessToken()]);
   runtimeSocket=socket;
   socket.binaryType="blob";
   socket.onmessage=async event=>{
