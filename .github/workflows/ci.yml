@@ -1,10 +1,17 @@
 name: Appam CI
 
 on:
+  # Feature branches are validated by their PR. This avoids two full workflows
+  # (push + pull_request) for every development commit.
   push:
-    branches: [main, feat/appam-platform-foundation]
+    branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: appam-ci-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   validate:
