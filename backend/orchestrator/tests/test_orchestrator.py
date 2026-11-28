@@ -105,12 +105,24 @@ def test_studio_chat_runs_developer_and_qa_and_persists_real_files(clients, monk
                          "content_type": "text/x-kotlin"}]
         return {"files": files, "agent_results": {"qa": {"approved": True}},
                 "provider_model": "test-model", "usage_records": []}
+    conversation = oc.post(f"/v1/projects/{pid}/conversations", headers=headers,
+                            json={"title": "Add settings screen"})
+    assert conversation.status_code == 201
+    conversation_id = conversation.json()["conversation"]["id"]
     monkeypatch.setattr(orchestrator, "run_agent_pipeline", fake_pipeline)
     response = oc.post(f"/v1/projects/{pid}/chat", headers=headers,
-                       json={"message": "Add a settings screen"})
+                       json={"message": "Add a settings screen",
+                             "conversation_id": conversation_id})
     assert response.status_code == 200, response.text
     assert calls and calls[0][1] == ["developer", "qa"]
     assert response.json()["files"] == len(seed) + 1
+    assert response.json()["conversation_id"] == conversation_id
+    assert response.json()["assistant_message"]
+    history = oc.get(f"/v1/projects/{pid}/conversations/{conversation_id}/messages",
+                     headers=headers)
+    assert history.status_code == 200
+    assert [item["role"] for item in history.json()["items"]] == ["user", "assistant"]
+    assert all(item["status"] == "completed" for item in history.json()["items"])
     files = pc.get(f"/v1/projects/{pid}/files", headers=headers).json()
     assert files["total"] == len(seed) + 1
     assert any(item["path"].endswith("Settings.kt") for item in files["items"])
@@ -131,6 +143,13 @@ def test_studio_chat_fails_closed_when_qa_does_not_approve(clients, monkeypatch)
                        json={"message": "Add a settings screen"})
     assert response.status_code == 502
     assert pc.get(f"/v1/projects/{pid}/files", headers=headers).json()["total"] == len(seed)
+    conversations = oc.get(f"/v1/projects/{pid}/conversations", headers=headers)
+    assert conversations.status_code == 200
+    conversation_id = conversations.json()["items"][0]["id"]
+    history = oc.get(f"/v1/projects/{pid}/conversations/{conversation_id}/messages",
+                     headers=headers)
+    assert [item["role"] for item in history.json()["items"]] == ["user", "assistant"]
+    assert all(item["status"] == "failed" for item in history.json()["items"])
 
 
 def test_studio_chat_rejects_unauthorized_and_non_owned_projects(clients):
@@ -395,3 +414,17 @@ async def test_usage_metering_posts_user_project_and_plan_context(monkeypatch):
     assert payload["project_id"] == "project-1"
     assert payload["plan_id"] == "plan-1"
     assert payload["total_tokens"] == 125
+
+
+def test_studio_conversation_history_is_private_to_project_owner(clients):
+    pc, oc = clients
+    owner = auth()
+    project_id = make_project(pc, owner)
+    created = oc.post(f"/v1/projects/{project_id}/conversations", headers=owner,
+                      json={"title": "Private conversation"})
+    assert created.status_code == 201
+    conversation_id = created.json()["conversation"]["id"]
+    assert oc.get(f"/v1/projects/{project_id}/conversations",
+                  headers=auth()).status_code == 404
+    assert oc.get(f"/v1/projects/{project_id}/conversations/{conversation_id}/messages",
+                  headers=auth()).status_code == 404
