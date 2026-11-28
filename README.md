@@ -57,7 +57,9 @@ Then visit `http://localhost:8000`.
 
 ## Deployment
 
-The Pages workflow deploys the repository root from `main` or the foundation preview branch. Enable GitHub Pages in repository Settings → Pages → Build and deployment → Source: GitHub Actions.
+The Pages workflow successfully builds and uploads the static-site artifact. The GitHub Pages deploy job is still failing before its deployment step starts, so this branch does **not** yet have a verified public Pages URL. The repository's `github-pages` deployment environment/permissions need to be checked in Settings → Environments and Settings → Pages.
+
+Even after the frontend is published, signup, AI generation, billing and APK builds will not work on a public page until the backend services are deployed to a public HTTPS host, `assets/js/config.js` is configured with that Gateway URL, and `GATEWAY_ALLOWED_ORIGINS` includes the exact Pages origin. A local Gateway at `localhost:8080` is only for local development.
 
 ## Security requirements before production
 
