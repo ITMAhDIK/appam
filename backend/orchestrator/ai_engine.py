@@ -11,7 +11,7 @@ import httpx
 
 AGENT_ORDER = ("product", "architect", "uiux", "developer", "qa", "debugger", "release")
 AGENT_PROMPTS = {
-    "product": "Act as Appam Product Agent. Convert the user's idea into a concise product brief: target users, core problem, MVP features, user stories, acceptance criteria, and explicit assumptions. Reply in Persian if the user wrote Persian.",
+    "product": "Act as Appam Product Agent. Create a complete, idea-specific product plan. Return ONLY valid JSON with app_name, summary, target_users (1-6 strings), problem, solution, mvp_features (4-12 objects with name, description, priority: must|should|could), user_stories (3-10 objects with role, action, benefit), acceptance_criteria (4-12 testable strings), assumptions (array), open_questions (array). Be concrete, avoid generic filler, and answer in Persian when the user's idea is Persian.",
     "architect": "Act as Appam Android Architect. Design a maintainable Kotlin Android architecture from the product brief. Specify modules, data flow, state management, persistence, navigation, permissions, security and test strategy. Prefer a simple MVP. Reply in Persian when appropriate.",
     "uiux": "Act as Appam UI/UX Agent. Define screen-by-screen UX, navigation, components, empty/loading/error states, accessibility, responsive behavior and Persian RTL considerations where relevant. Reply in Persian when appropriate.",
     "developer": "Act as Appam Senior Android/Kotlin Developer. Generate a compilable Android Gradle project using the Appam build toolchain: Android Gradle Plugin 9.4.0, Gradle 9.6.0, JDK 17, compileSdk 36, Build Tools 36.0.0, minSdk 23 and targetSdk 36. AGP 9 has built-in Kotlin support: do NOT apply org.jetbrains.kotlin.android or kotlin-android. Return ONLY valid JSON with shape {\"files\":[{\"path\":\"relative/path\",\"content\":\"full file text\",\"content_type\":\"mime type\"}]}. Include root settings.gradle.kts with google(), mavenCentral() and gradlePluginPortal() in pluginManagement, root build.gradle.kts declaring com.android.application version 9.4.0 apply false, app/build.gradle.kts, app/src/main/AndroidManifest.xml and a Kotlin MainActivity under app/src/main/java. Create exactly one application module named app. Do not include Gradle wrapper scripts/JAR, local.properties, signing keys, absolute paths, .., symlinks, binary files, secrets or placeholders. Use a sensible package name and produce a working debug build. Also generate appam.preview.json at the project root as valid JSON with schema_version=1, app{name,theme,primary_color,background_color,text_color}, and 1-8 screens using unique lowercase slug IDs, title, and components. Preview components may only be heading{text}, text{text}, button{text,target?}, card{text,detail}, input{label,placeholder}, list{items}, divider, and spacer{height}. Use the same screens and visible labels as the native Android app; button targets must point to declared screen IDs. Colors must be #RGB or #RRGGBB. This file drives Appam Studio's live design preview and must not contain HTML, CSS, JavaScript, external URLs, or user-supplied markup.",
@@ -148,6 +148,46 @@ def _json_payload(text: str) -> dict[str, Any]:
     return result
 
 
+PRODUCT_PLAN_FIELDS = ("app_name", "summary", "target_users", "problem", "solution",
+                       "mvp_features", "user_stories", "acceptance_criteria", "assumptions", "open_questions")
+
+
+def _validate_product_plan(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise AgentOutputError("Product Agent must return a structured product plan object.")
+    missing = [field for field in PRODUCT_PLAN_FIELDS if field not in value]
+    if missing:
+        raise AgentOutputError("Product Agent plan is incomplete; missing: " + ", ".join(missing))
+    for field in ("app_name", "summary", "problem", "solution"):
+        if not isinstance(value[field], str) or len(value[field].strip()) < 12:
+            raise AgentOutputError(f"Product Agent field '{field}' must contain a meaningful description.")
+    for field in ("target_users", "mvp_features", "user_stories", "acceptance_criteria", "assumptions", "open_questions"):
+        if not isinstance(value[field], list):
+            raise AgentOutputError(f"Product Agent field '{field}' must be an array.")
+    for field, low, high in (("target_users", 1, 6), ("mvp_features", 4, 12),
+                             ("user_stories", 3, 10), ("acceptance_criteria", 4, 12)):
+        if not low <= len(value[field]) <= high:
+            raise AgentOutputError(f"Product Agent must define {low}-{high} entries for '{field}'.")
+    if any(not isinstance(x, str) or len(x.strip()) < 3
+           for x in value["target_users"] + value["acceptance_criteria"]):
+        raise AgentOutputError("Product Agent target users and acceptance criteria must be meaningful strings.")
+    for item in value["mvp_features"]:
+        if (not isinstance(item, dict)
+                or not all(isinstance(item.get(k), str) and item[k].strip()
+                           for k in ("name", "description", "priority"))
+                or item["priority"] not in ("must", "should", "could")):
+            raise AgentOutputError("Each MVP feature must contain name, description and valid priority.")
+    for item in value["user_stories"]:
+        if not isinstance(item, dict) or not all(
+            isinstance(item.get(k), str) and item[k].strip() for k in ("role", "action", "benefit")
+        ):
+            raise AgentOutputError("Each user story must contain role, action and benefit.")
+    for field in ("assumptions", "open_questions"):
+        if any(not isinstance(x, str) or not x.strip() for x in value[field]):
+            raise AgentOutputError(f"Product Agent '{field}' entries must be non-empty strings.")
+    return value
+
+
 def _validate_files(value: Any) -> list[dict[str, str]]:
     if not isinstance(value, list) or not value or len(value) > 100:
         raise AgentOutputError("Developer Agent must return between 1 and 100 files.")
@@ -236,7 +276,10 @@ async def run_agent_pipeline(*, project_name: str, idea: str, selected_agents: l
             "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
             "total_tokens": prompt_tokens + completion_tokens, "usage_source": usage_source,
         })
-        if role == "developer":
+        if role == "product":
+            parsed = _json_payload(text)
+            output: Any = _validate_product_plan(parsed)
+        elif role == "developer":
             parsed = _json_payload(text)
             files = _validate_files(parsed.get("files"))
             output: Any = {"file_count": len(files), "paths": [item["path"] for item in files]}
