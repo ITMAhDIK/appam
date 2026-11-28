@@ -37,14 +37,18 @@ def _settings(agent_role: str | None = None) -> tuple[str, str, str, float, int]
     api_key = os.getenv("AI_API_KEY", "").strip()
     role_model = os.getenv(f"AI_MODEL_{agent_role.upper()}", "").strip() if agent_role else ""
     model = role_model or os.getenv("AI_MODEL", "").strip()
-    timeout = float(os.getenv("AI_TIMEOUT_SECONDS", "90"))
-    max_tokens = int(os.getenv("AI_MAX_TOKENS", "6000"))
+    try:
+        timeout = float(os.getenv("AI_TIMEOUT_SECONDS", "90"))
+        max_tokens = int(os.getenv("AI_MAX_TOKENS", "6000"))
+        temperature = float(os.getenv("AI_TEMPERATURE", "0.2"))
+    except ValueError as exc:
+        raise AIConfigurationError("AI timeout, token limit and temperature must be numeric.") from exc
     if not api_key or not model:
         raise AIConfigurationError("Managed AI is not configured. Set AI_API_KEY and AI_MODEL on the server.")
     if not base_url.startswith("https://") and os.getenv("AI_ALLOW_INSECURE_HTTP", "false").lower() != "true":
         raise AIConfigurationError("AI_BASE_URL must use HTTPS unless AI_ALLOW_INSECURE_HTTP=true for local testing.")
-    if timeout < 1 or timeout > 300 or max_tokens < 256 or max_tokens > 32000:
-        raise AIConfigurationError("AI timeout or token limit is outside the supported range.")
+    if timeout < 1 or timeout > 300 or max_tokens < 256 or max_tokens > 32000 or temperature < 0 or temperature > 2:
+        raise AIConfigurationError("AI timeout, token limit or temperature is outside the supported range.")
     return base_url, api_key, model, timeout, max_tokens
 
 
