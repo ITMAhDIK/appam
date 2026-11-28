@@ -288,7 +288,7 @@ async def list_studio_messages(project_id: str, conversation_id: str,
         rows = conn.execute(
             """SELECT id,role,content,status,metadata_json,created_at
                FROM studio_messages WHERE conversation_id=? AND owner_id=?
-               ORDER BY created_at,id LIMIT 500""",
+               ORDER BY rowid LIMIT 500""",
             (conversation_id, user["id"]),
         ).fetchall()
         items = []
