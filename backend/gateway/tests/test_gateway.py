@@ -120,3 +120,8 @@ def test_android_build_routes_are_allowlisted_with_owner_scoped_methods():
     assert gateway.route_allowed("build", "v1/builds/build-123", "DELETE") is True
     assert gateway.route_allowed("build", "v1/builds/build-123/artifact", "DELETE") is False
     assert gateway.route_allowed("build", "internal/builds", "GET") is False
+
+
+def test_orchestrator_studio_chat_route_is_allowlisted():
+    assert gateway.route_allowed("orchestrator", "v1/projects/project_123/chat", "POST")
+    assert not gateway.route_allowed("orchestrator", "v1/projects/project_123/chat", "GET")
