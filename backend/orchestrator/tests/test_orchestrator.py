@@ -11,10 +11,24 @@ from fastapi.testclient import TestClient
 import app as orchestrator
 spec_path = Path(__file__).resolve().parents[2] / "projects" / "app.py"
 import importlib.util
+import re
 spec = importlib.util.spec_from_file_location("projects_app", spec_path)
 projects_app = importlib.util.module_from_spec(spec)
 sys.modules["projects_app"] = projects_app
 spec.loader.exec_module(projects_app)
+
+
+def mock_generated_files(project_name, idea, feedback=""):
+    package = "com.appam." + (re.sub(r"[^a-z0-9]+", "", project_name.lower()) or "demo")
+    kotlin = f"package {package}\nclass MainActivity"
+    return [
+        {"path": "settings.gradle.kts", "content": 'rootProject.name = "Demo"', "content_type": "text/x-gradle"},
+        {"path": "build.gradle.kts", "content": "plugins {}", "content_type": "text/x-gradle"},
+        {"path": "app/build.gradle.kts", "content": "plugins {}", "content_type": "text/x-gradle"},
+        {"path": "app/src/main/AndroidManifest.xml", "content": "<manifest />", "content_type": "application/xml"},
+        {"path": "app/src/main/java/" + package.replace(".", "/") + "/MainActivity.kt", "content": kotlin, "content_type": "text/x-kotlin"},
+        {"path": "README.md", "content": idea + ("\\n" + feedback if feedback else ""), "content_type": "text/markdown"},
+    ]
 
 
 def auth(user_id=None):
@@ -30,7 +44,7 @@ def clients(tmp_path,monkeypatch):
     monkeypatch.setattr(orchestrator,"DATABASE_PATH",str(tmp_path/"orchestrator.sqlite3"))
     monkeypatch.setattr(projects_app,"DATABASE_PATH",str(tmp_path/"projects.sqlite3"))
     async def fake_pipeline(*,project_name,idea,selected_agents,feedback="",model_hint="appam-managed"):
-        files=orchestrator.build_agent_files(project_name,idea,feedback)
+        files=mock_generated_files(project_name,idea,feedback)
         return {"files":files,"agent_results":{"product":"Mock product brief","architect":"Mock architecture",
           "uiux":"Mock UX","developer":{"file_count":len(files)},"qa":{"approved":True,"findings":[]}},
           "provider_model":"test-model","execution_engine":"managed-openai-compatible",
