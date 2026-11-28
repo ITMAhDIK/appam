@@ -45,6 +45,20 @@ assert runtime["devices"] == ["/dev/kvm:/dev/kvm:rwm"]
 assert "seccomp=unconfined" in runtime["security_opt"]
 assert "android-build" in runtime["depends_on"]
 assert runtime["environment"]["BUILD_URL"] == "http://android-build:8005"
+
+software = services["android-runtime-software"]
+assert software["profiles"] == ["android-runtime-software"]
+assert software["build"] == "./android-runtime"
+assert "devices" not in software, "KVM-free local mode must not require a host /dev/kvm device."
+assert software["environment"]["ANDROID_RUNTIME_ALLOW_SOFTWARE_ACCELERATION"] == "true"
+assert software["environment"]["ANDROID_RUNTIME_ACCELERATOR"] == "software"
+assert "android-build" in software["depends_on"]
+assert "android-runtime" in software["networks"]["default"]["aliases"]
 assert services["gateway"]["environment"]["ANDROID_RUNTIME_URL"] == "http://android-runtime:8008"
+
+pod_spec = deployment["spec"]["template"]["spec"]
+assert any(item.get("name") == "appam-ghcr-pull" for item in pod_spec["imagePullSecrets"])
+assert any(item.get("name") == "BUILD_URL" and item.get("value") == "http://android-build.appam-builds.svc.cluster.local:8005"
+           for item in container["env"])
 
 print("Android Runtime microservice isolation and KVM deployment manifests passed.")
