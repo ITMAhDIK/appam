@@ -1,36 +1,73 @@
+"""Appam API Gateway. Preview is the first enabled streaming proxy."""
 import os
-from fastapi import FastAPI, HTTPException
 import httpx
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
+from starlette.middleware.cors import CORSMiddleware
 
-app = FastAPI(title="Appam API Gateway", version="0.1.0")
-ROUTES = {
-    "identity": os.getenv("IDENTITY_URL", "http://identity:8001"),
-    "orchestrator": os.getenv("ORCHESTRATOR_URL", "http://orchestrator:8002"),
-    "projects": os.getenv("PROJECTS_URL", "http://projects:8003"),
-    "billing": os.getenv("BILLING_URL", "http://billing:8004"),
-    "build": os.getenv("BUILD_URL", "http://android-build:8005"),
-}
+app=FastAPI(title="Appam API Gateway",version="0.2.0")
+ROUTES={"identity":os.getenv("IDENTITY_URL","http://identity:8001"),
+"orchestrator":os.getenv("ORCHESTRATOR_URL","http://orchestrator:8002"),
+"projects":os.getenv("PROJECTS_URL","http://projects:8003"),
+"billing":os.getenv("BILLING_URL","http://billing:8004"),
+"build":os.getenv("BUILD_URL","http://android-build:8005"),
+"preview":os.getenv("PREVIEW_URL","http://preview:8006")}
+origins=[x.strip() for x in os.getenv("GATEWAY_ALLOWED_ORIGINS","*").split(",") if x.strip()]
+app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,
+allow_methods=["GET","POST","DELETE","OPTIONS"],
+allow_headers=["Authorization","Content-Type","If-None-Match"])
 
 @app.get("/health")
 async def health():
-    return {"service": "gateway", "status": "ok", "version": "0.1.0"}
+ return {"service":"gateway","status":"ok","version":"0.2.0"}
 
 @app.get("/health/services")
 async def services_health():
-    results = {}
-    async with httpx.AsyncClient(timeout=2.0) as client:
-        for name, base in ROUTES.items():
-            try:
-                response = await client.get(f"{base}/health")
-                results[name] = {"status": "ok" if response.is_success else "unhealthy"}
-            except httpx.HTTPError:
-                results[name] = {"status": "unavailable"}
-    return results
+ results={}
+ async with httpx.AsyncClient(timeout=2.0) as client:
+  for name,base in ROUTES.items():
+   try:
+    response=await client.get(f"{base}/health")
+    results[name]={"status":"ok" if response.is_success else "unhealthy"}
+   except httpx.HTTPError:
+    results[name]={"status":"unavailable"}
+ return results
 
-@app.api_route("/api/{service}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
-async def proxy(service: str, path: str):
-    if service not in ROUTES:
-        raise HTTPException(status_code=404, detail="Unknown service")
-    # Scaffold: production routing must enforce auth, scopes, allowlisted headers,
-    # rate limits, request size limits, and strict upstream route policies.
-    raise HTTPException(status_code=501, detail="Authenticated proxy routing is not configured yet.")
+@app.api_route("/api/{service}/{path:path}",methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"])
+async def proxy(service:str,path:str,request:Request):
+ if service not in ROUTES: raise HTTPException(404,"Unknown service.")
+ if service!="preview": raise HTTPException(501,"This service route is not enabled in the API Gateway.")
+ parts=path.split("/")
+ if not (path=="health" or parts[:2]==["v1","previews"]):
+  raise HTTPException(404,"Preview route is not allowlisted.")
+ if any(part in ("",".","..") for part in parts): raise HTTPException(400,"Invalid preview route.")
+ if request.method=="OPTIONS": return Response(status_code=204)
+ if request.method not in ("GET","POST","DELETE"):
+  raise HTTPException(405,"Method is not allowed for Preview Engine.")
+ body=await request.body()
+ if len(body)>1024*1024: raise HTTPException(413,"Gateway request body exceeds 1 MiB.")
+ forwarded={}
+ for name in ("authorization","content-type","accept","if-none-match","last-event-id"):
+  value=request.headers.get(name)
+  if value: forwarded[name]=value
+ client=httpx.AsyncClient(timeout=None)
+ upstream_request=client.build_request(request.method,f"{ROUTES['preview'].rstrip('/')}/{path}",
+ params=request.query_params,headers=forwarded,content=body if body else None)
+ try: upstream=await client.send(upstream_request,stream=True)
+ except httpx.HTTPError as exc:
+  await client.aclose()
+  raise HTTPException(503,"Preview Engine is unavailable.") from exc
+ headers={}
+ for name in ("content-type","cache-control","etag","content-security-policy",
+ "x-content-type-options","referrer-policy","retry-after"):
+  value=upstream.headers.get(name)
+  if value: headers[name]=value
+ async def cleanup():
+  await upstream.aclose()
+  await client.aclose()
+ if upstream.status_code==204:
+  await cleanup()
+  return Response(status_code=204,headers=headers)
+ return StreamingResponse(upstream.aiter_raw(),status_code=upstream.status_code,
+ headers=headers,background=BackgroundTask(cleanup))

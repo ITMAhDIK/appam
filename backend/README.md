@@ -13,7 +13,8 @@ Identity: http://localhost:8001/health
 Orchestrator: http://localhost:8002/health  
 Projects: http://localhost:8003/health  
 Billing: http://localhost:8004/health  
-Android Build: http://localhost:8005/health
+Android Build: http://localhost:8005/health  
+Preview Engine: http://localhost:8006/health
 
 ## Service status
 
@@ -21,7 +22,8 @@ Android Build: http://localhost:8005/health
 - **Project & Workspace:** authenticated project CRUD, owner isolation, workspace file CRUD, path validation, size/file-count limits, automatic immutable snapshots, version history, restore, atomic idempotent batch writes, SQLite WAL durability and verified online backup. See `projects/README.md`.
 - **Orchestrator:** server-managed OpenAI-compatible provider adapter, approval-gated Product/Architect/UIUX planning, post-approval Developer/QA/Debugger/Release execution, owner-scoped plan history and idempotent workspace application. See `orchestrator/README.md`.
 - **Android Build:** authenticated build API, immutable workspace snapshot retrieval, isolated Kubernetes Gradle Jobs, resource limits, build logs/status, APK integrity checks and owner-scoped download. See `android-build/README.md`.
-- **Gateway and Billing:** still scaffolds; authenticated public routing, billing/payment integrations and full Studio wiring remain outstanding.
+- **Preview Engine:** owner-scoped live preview sessions, validated `appam.preview.json` rendering, responsive phone/tablet documents, automatic workspace-version synchronization over authenticated SSE, session expiry and a sandboxed Studio iframe. This is a declarative design preview, not a native Android emulator/runtime. See `preview/README.md`.
+- **Gateway and Billing:** Gateway proxies Preview Engine REST and SSE routes; other authenticated public service routes and billing/payment integrations remain outstanding.
 
 ## Android Build
 

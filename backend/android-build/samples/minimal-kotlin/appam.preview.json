@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "app": {
+    "name": "Appam Build Smoke",
+    "theme": "light",
+    "primary_color": "#526fe8",
+    "background_color": "#f4f6fb",
+    "text_color": "#18243a"
+  },
+  "screens": [
+    {
+      "id": "home",
+      "title": "Build worker ready",
+      "components": [
+        {"type": "heading", "text": "Android build smoke test"},
+        {"type": "text", "text": "This sample project can also be rendered by Appam Studio Preview Engine."},
+        {"type": "card", "text": "Kotlin · Android 36", "detail": "Source preview contract version 1"},
+        {"type": "button", "text": "View details", "target": "details"}
+      ]
+    },
+    {
+      "id": "details",
+      "title": "Preview details",
+      "components": [
+        {"type": "list", "items": ["Workspace versioned", "Sandboxed source renderer", "Phone and tablet layouts"]},
+        {"type": "button", "text": "Back to home", "target": "home"}
+      ]
+    }
+  ]
+}

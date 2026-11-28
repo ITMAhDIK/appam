@@ -8,7 +8,9 @@ services:
       PROJECTS_URL: http://projects:8003
       BILLING_URL: http://billing:8004
       BUILD_URL: http://android-build:8005
-    depends_on: [identity, orchestrator, projects, billing, android-build]
+      PREVIEW_URL: http://preview:8006
+      GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-*}
+    depends_on: [identity, orchestrator, projects, billing, android-build, preview]
   identity:
     build: ./identity
     ports: ["8001:8001"]
@@ -104,7 +106,24 @@ services:
       - android_build_data:/data
     depends_on: [projects]
 
+  preview:
+    build: ./preview
+    ports: ["8006:8006"]
+    environment:
+      PORT: "8006"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      PROJECTS_URL: http://projects:8003
+      PREVIEW_DATABASE_PATH: /data/previews.sqlite3
+      PREVIEW_SESSION_TTL_SECONDS: ${PREVIEW_SESSION_TTL_SECONDS:-1800}
+      PREVIEW_MAX_ACTIVE_PER_USER: ${PREVIEW_MAX_ACTIVE_PER_USER:-3}
+      PREVIEW_POLL_INTERVAL_SECONDS: ${PREVIEW_POLL_INTERVAL_SECONDS:-2}
+      PREVIEW_ALLOWED_ORIGINS: ${PREVIEW_ALLOWED_ORIGINS:-*}
+    volumes:
+      - preview_data:/data
+    depends_on: [projects, identity]
 volumes:
+  preview_data:
   identity_data:
   projects_data:
   orchestrator_data:

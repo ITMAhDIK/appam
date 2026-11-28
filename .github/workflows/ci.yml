@@ -44,6 +44,23 @@ jobs:
         working-directory: backend/orchestrator
         run: PYTHONPATH=. pytest -q
 
+  preview-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Preview Engine dependencies
+        run: pip install -r backend/preview/requirements.txt
+      - name: Run Preview Engine unit and API integration tests
+        working-directory: backend/preview
+        env:
+          PYTHONPATH: .
+          APP_ENV: test
+        run: pytest -q
+
   android-apk-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 45
