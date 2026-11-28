@@ -578,7 +578,7 @@
  $("#runEmulatorBtn").addEventListener("click",runInEmulator);
  $("#stopRuntimeBtn").addEventListener("click",()=>stopRuntimeSession());
 
- $("#retryEmulatorCapability").addEventListener("click",async()=>{const ready=await checkEmulatorCapabilities();setRuntimeMode(ready?"emulator":"design");});
+ $("#retryEmulatorCapability").addEventListener("click",async()=>{await checkEmulatorCapabilities();setRuntimeMode("design");});
  document.querySelectorAll(".device").forEach(b=>b.addEventListener("click",async()=>{selectedDevice=b.dataset.device||"phone";document.querySelectorAll(".device").forEach(x=>x.classList.toggle("active",x===b));document.querySelector(".android-phone").classList.toggle("tablet-preview",selectedDevice==="tablet");if(previewSession){try{await loadPreviewDocument();}catch(e){logs("Device preview failed: "+e.message,"log-warn");}}}));
  window.addEventListener("beforeunload",()=>{if(streamController)streamController.abort();});
 })();
