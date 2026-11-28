@@ -92,3 +92,118 @@ def test_runtime_session_rejected_until_real_kvm_available_and_arbitrary_apk_is_
     )
     assert arbitrary_upload.status_code == 422
     c.close()
+
+
+def test_runtime_downloads_only_owner_verified_build_artifacts_and_checks_sha(tmp_path, monkeypatch):
+    import asyncio
+    import hashlib
+    import json
+
+    payload = b"test-apk-artifact-bytes"
+    sha256 = hashlib.sha256(payload).hexdigest()
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, status_code, body=None, headers=None):
+            self.status_code = status_code
+            self.body = body
+            self.headers = headers or {}
+
+        def json(self):
+            return self.body
+
+        async def aiter_bytes(self):
+            yield payload
+
+    class FakeStream:
+        async def __aenter__(self):
+            return FakeResponse(200, headers={"content-length": str(len(payload))})
+
+        async def __aexit__(self, *args):
+            return None
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            calls.append(("client", kwargs))
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, path, headers):
+            calls.append(("metadata", path, headers))
+            return FakeResponse(200, body={"build": {
+                "id": "build-1",
+                "project_id": "project-1",
+                "project_version_id": "version-1",
+                "status": "succeeded",
+                "artifact": {"sha256": sha256, "size_bytes": len(payload)},
+            }})
+
+        def stream(self, method, path, headers):
+            calls.append(("artifact", method, path, headers))
+            return FakeStream()
+
+    monkeypatch.setattr(runtime.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(runtime, "BUILD_URL", "http://build.test:8005")
+    target = tmp_path / "session" / "app.apk"
+    target.parent.mkdir(parents=True)
+
+    expected, actual, version, size = asyncio.run(
+        runtime.fetch_verified_build_artifact(
+            "project-1", "build-1", "Bearer owner-access-token", target
+        )
+    )
+
+    assert expected == actual == sha256
+    assert version == "version-1"
+    assert size == len(payload)
+    assert target.read_bytes() == payload
+    assert calls[1][2]["Authorization"] == "Bearer owner-access-token"
+    assert calls[2][3]["Authorization"] == "Bearer owner-access-token"
+
+
+def test_runtime_rejects_builds_that_do_not_belong_to_the_requested_project(tmp_path, monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+
+    class FakeResponse:
+        status_code = 200
+        headers = {}
+
+        def json(self):
+            return {"build": {
+                "id": "build-1",
+                "project_id": "another-project",
+                "status": "succeeded",
+                "artifact": {"sha256": "0" * 64, "size_bytes": 4},
+            }}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(runtime.httpx, "AsyncClient", FakeClient)
+    target = tmp_path / "session" / "app.apk"
+    target.parent.mkdir(parents=True)
+
+    try:
+        asyncio.run(runtime.fetch_verified_build_artifact(
+            "project-1", "build-1", "Bearer owner-token", target
+        ))
+    except HTTPException as error:
+        assert error.status_code == 404
+    else:
+        raise AssertionError("A Build from another project was accepted.")
+    assert not target.exists()
