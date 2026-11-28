@@ -155,3 +155,14 @@ def test_preview_runtime_capabilities_are_read_only_and_allowlisted():
     assert gateway.route_allowed("preview", "v1/runtime/capabilities", "GET") is True
     assert gateway.route_allowed("preview", "v1/runtime/capabilities", "POST") is False
     assert gateway.route_allowed("preview", "v1/runtime/capabilities", "DELETE") is False
+
+
+def test_android_runtime_routes_are_narrowly_allowlisted_for_http_and_websocket():
+    assert gateway.route_allowed("runtime", "v1/runtime/capabilities", "GET") is True
+    assert gateway.route_allowed("runtime", "v1/runtime/sessions", "POST") is True
+    assert gateway.route_allowed("runtime", "v1/runtime/sessions/session-123", "GET") is True
+    assert gateway.route_allowed("runtime", "v1/runtime/sessions/session-123", "DELETE") is True
+    assert gateway.route_allowed("runtime", "v1/runtime/sessions/session-123/stream", "WEBSOCKET") is True
+    assert gateway.route_allowed("runtime", "v1/runtime/sessions/session-123/stream", "GET") is False
+    assert gateway.route_allowed("runtime", "v1/runtime/sessions/../other", "GET") is False
+    assert gateway.route_allowed("runtime", "internal/debug", "GET") is False
