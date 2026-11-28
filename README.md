@@ -18,7 +18,7 @@ Appam turns a natural-language idea into an approved product plan, then coordina
 
 This branch contains an interactive product prototype and initial microservice scaffolding. The website includes a landing page, sign-in/sign-up mock, project idea form, proposal approval/revision flow, agent overview, and demo pricing.
 
-**Not connected yet:** real authentication, AI provider APIs, persistent projects, live emulator preview, payments, and APK compilation. The UI identifies these as demo features rather than claiming they are production-ready.
+**Not connected yet:** the landing-page authentication UI is not wired to the backend; real SMS/email delivery, AI provider APIs, persistent project workspaces, live emulator preview, payments, and APK compilation remain future work. The Identity backend API is implemented with automated tests, but production deployment still requires a real OTP delivery provider, PostgreSQL, and secret management.
 
 ## Repository layout
 
