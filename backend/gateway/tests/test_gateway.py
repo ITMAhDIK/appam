@@ -88,6 +88,9 @@ def test_identity_auth_routes_are_allowlisted_and_forwarded(monkeypatch):
     assert request.url.endswith("/v1/auth/signup")
     assert request.method == "POST"
     assert gateway.route_allowed("identity", "v1/auth/verify", "POST") is True
+    assert gateway.route_allowed("identity", "v1/auth/verification/resend", "POST") is True
+    assert gateway.route_allowed("identity", "v1/auth/password-reset/request", "POST") is True
+    assert gateway.route_allowed("identity", "v1/auth/password-reset/confirm", "POST") is True
     assert gateway.route_allowed("identity", "v1/auth/me", "GET") is True
     assert gateway.route_allowed("identity", "v1/users", "GET") is False
     assert gateway.route_allowed("identity", "v1/auth/login", "GET") is False
