@@ -32,10 +32,11 @@ class AgentOutputError(RuntimeError):
     pass
 
 
-def _settings() -> tuple[str, str, str, float, int]:
+def _settings(agent_role: str | None = None) -> tuple[str, str, str, float, int]:
     base_url = os.getenv("AI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
     api_key = os.getenv("AI_API_KEY", "").strip()
-    model = os.getenv("AI_MODEL", "").strip()
+    role_model = os.getenv(f"AI_MODEL_{agent_role.upper()}", "").strip() if agent_role else ""
+    model = role_model or os.getenv("AI_MODEL", "").strip()
     timeout = float(os.getenv("AI_TIMEOUT_SECONDS", "90"))
     max_tokens = int(os.getenv("AI_MAX_TOKENS", "6000"))
     if not api_key or not model:
@@ -47,9 +48,10 @@ def _settings() -> tuple[str, str, str, float, int]:
     return base_url, api_key, model, timeout, max_tokens
 
 
-async def call_model(*, system_prompt: str, user_prompt: str, model_hint: str = "appam-managed") -> tuple[str, str]:
-    base_url, api_key, configured_model, timeout, max_tokens = _settings()
-    # model_hint is intentionally not passed through as a provider model name; routing stays server-owned.
+async def call_model(*, system_prompt: str, user_prompt: str, model_hint: str = "appam-managed",
+                     agent_role: str | None = None) -> tuple[str, str]:
+    base_url, api_key, configured_model, timeout, max_tokens = _settings(agent_role)
+    # Client hints never select the provider model; routing remains server-controlled.
     del model_hint
     payload = {
         "model": configured_model,
@@ -150,7 +152,7 @@ async def run_agent_pipeline(*, project_name: str, idea: str, selected_agents: l
         "agent_outputs": {},
     }
     outputs: dict[str, Any] = {}
-    provider_model = ""
+    provider_models: dict[str, str] = {}
     files: list[dict[str, str]] = []
     for role in selected:
         system_prompt = AGENT_PROMPTS[role]
@@ -159,8 +161,10 @@ async def run_agent_pipeline(*, project_name: str, idea: str, selected_agents: l
             + json.dumps(context, ensure_ascii=False)
         )
         text, provider_model = await call_model(
-            system_prompt=system_prompt, user_prompt=user_prompt, model_hint=model_hint
+            system_prompt=system_prompt, user_prompt=user_prompt, model_hint=model_hint,
+            agent_role=role,
         )
+        provider_models[role] = provider_model
         if role == "developer":
             parsed = _json_payload(text)
             files = _validate_files(parsed.get("files"))
@@ -178,5 +182,11 @@ async def run_agent_pipeline(*, project_name: str, idea: str, selected_agents: l
         context["agent_outputs"][role] = output
         if role == "developer":
             context["generated_files"] = files
-    return {"files": files, "agent_results": outputs, "provider_model": provider_model,
+    unique_models = list(dict.fromkeys(provider_models.values()))
+    model_summary = unique_models[0] if len(unique_models) == 1 else "; ".join(
+        f"{role}:{model}" for role, model in provider_models.items()
+    )
+    outputs["_models"] = provider_models
+    return {"files": files, "agent_results": outputs, "provider_model": model_summary,
+            "provider_models": provider_models,
             "execution_engine": "managed-openai-compatible", "external_ai_provider_configured": True}
