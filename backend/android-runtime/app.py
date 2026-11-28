@@ -50,7 +50,7 @@ SESSION_DISCONNECT_GRACE_SECONDS = int(os.getenv("ANDROID_RUNTIME_DISCONNECT_GRA
 SCREEN_MAX_WIDTH = int(os.getenv("ANDROID_RUNTIME_SCREEN_MAX_WIDTH", "540"))
 SESSION_PORT_START = int(os.getenv("ANDROID_RUNTIME_PORT_START", "5554"))
 SESSION_PORT_END = int(os.getenv("ANDROID_RUNTIME_PORT_END", "5594"))
-SYSTEM_IMAGE = os.getenv("ANDROID_RUNTIME_SYSTEM_IMAGE", "system-images;android-35;google_apis;x86_64")
+SYSTEM_IMAGE = os.getenv("ANDROID_RUNTIME_SYSTEM_IMAGE", "system-images;android-36;google_apis;x86_64")
 
 if APP_ENV == "production" and len(JWT_SECRET) < 32:
     raise RuntimeError("IDENTITY_JWT_SECRET must contain at least 32 characters in production.")
@@ -148,7 +148,7 @@ def detect_kvm() -> tuple[bool, str]:
         return False, "Android Virtual Device Manager is missing."
     if not AAPT_BIN.is_file():
         return False, "Android package inspection tool (aapt) is missing."
-    system_image_dir = ANDROID_HOME / "system-images" / "android-35" / "google_apis" / "x86_64"
+    system_image_dir = ANDROID_HOME / "system-images" / "android-36" / "google_apis" / "x86_64"
     if not system_image_dir.is_dir():
         return False, "Required Android 35 x86_64 Google APIs system image is missing."
     kvm_path = Path("/dev/kvm")
