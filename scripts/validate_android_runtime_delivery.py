@@ -51,6 +51,7 @@ assert "android-runtime" in software["networks"]["default"]["aliases"]
 assert services["gateway"]["environment"]["ANDROID_RUNTIME_URL"] == "http://android-runtime:8008"
 
 production = read(".github/workflows/deploy-android-runtime-production.yml")
+assert "runtime-health.json" in production and '"kvm":true' in production
 for token in (
     "workflow_dispatch:",
     "environment: production",
@@ -61,7 +62,6 @@ for token in (
     "secrets.GHCR_USERNAME",
     "appam.io/kvm=true",
     "kubectl rollout status deployment/android-runtime",
-    "grep -q 'kvm' "$RUNNER_TEMP/runtime-health.json"",
 ):
     assert token in production, f"Production workflow missing protected deploy requirement: {token}"
 
