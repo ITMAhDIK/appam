@@ -11,7 +11,7 @@
 <div class="admin-shell">
 <aside class="sidebar">
 <a class="brand" href="./index.html"><span class="brand-mark">A</span><span>appam <small>CONTROL ROOM</small></span></a>
-<div class="admin-profile"><span class="avatar">A</span><div><b>مدیریت پلتفرم</b><small>Administrator</small></div></div>
+<div class="admin-profile"><span class="avatar">A</span><div><b>مدیریت پلتفرم</b><small id="adminIdentity">Administrator</small></div></div>
 <nav id="adminNav">
 <button class="active" data-tab="overview">نمای کلی</button>
 <button data-tab="users">کاربران</button>
@@ -25,14 +25,13 @@
 </aside>
 <main class="workspace">
 <header class="topline"><div><span class="eyebrow">APPAM / ADMINISTRATION</span><h1 id="pageTitle">نمای کلی پلتفرم</h1></div>
-<div class="top-actions"><span class="secure-state">● دسترسی محافظت‌شده</span><button id="refreshBtn" class="btn btn-outline">به‌روزرسانی</button></div></header>
+<div class="top-actions"><span class="secure-state">● اتصال و مجوزسنجی پویا</span><button id="refreshBtn" class="btn btn-outline">به‌روزرسانی</button></div></header>
 <div id="authGate" class="auth-gate">
 <div class="gate-icon">⌑</div><h2>ورود مدیر لازم است</h2>
-<p>برای دسترسی به اطلاعات مدیریتی، توکن معتبر Identity متعلق به حساب دارای نقش Admin را وارد کن.</p>
-<label for="accessToken">Identity access token</label>
-<input id="accessToken" type="password" autocomplete="off" placeholder="توکن دسترسی">
-<button id="connectBtn" class="btn btn-primary">اتصال به پنل</button>
-<small>توکن فقط در حافظه نشست مرورگر نگهداری می‌شود. مجوز مدیر در هر درخواست مجدداً از Identity بررسی خواهد شد.</small>
+<p id="gateMessage">برای دسترسی به اطلاعات مدیریتی، با حساب Appam دارای نقش Admin وارد شو.</p>
+<a id="adminLoginLink" class="btn btn-primary" href="./index.html?auth=login&amp;return=./admin.html">ورود با حساب مدیر</a>
+<button id="connectBtn" class="btn btn-outline">بررسی مجدد اتصال</button>
+<small>از نشست مشترک Identity استفاده می‌شود؛ توکن در این صفحه کپی یا ذخیره نمی‌شود. درخواست‌ها از Gateway به سرویس مستقل Admin می‌روند و نقش مدیر در سمت سرور برای هر درخواست بررسی می‌شود.</small>
 </div>
 <div id="adminApp" class="hidden">
 <div id="alert" class="alert hidden" role="status"></div>
