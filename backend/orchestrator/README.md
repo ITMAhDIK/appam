@@ -26,7 +26,7 @@ Pass an Identity access token as `Authorization: Bearer <token>`. Orchestrator f
 
 ## Managed AI provider and agent pipeline
 
-The Orchestrator calls an OpenAI-compatible `/chat/completions` endpoint from the server. Configure `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` in the backend environment (Compose reads these from the host environment). The default endpoint is OpenAI-compatible; providers exposing the same API contract can be used. The API key is never accepted from or returned to the browser.
+The Orchestrator calls an OpenAI-compatible `/chat/completions` endpoint from the server. Configure `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` in the backend environment (Compose reads these from the host environment). Optional per-role overrides are `AI_MODEL_PRODUCT`, `AI_MODEL_ARCHITECT`, `AI_MODEL_UIUX`, `AI_MODEL_DEVELOPER`, `AI_MODEL_QA`, `AI_MODEL_DEBUGGER`, and `AI_MODEL_RELEASE`; each falls back to `AI_MODEL`. The default endpoint is OpenAI-compatible; providers exposing the same API contract can be used. The API key is never accepted from or returned to the browser.
 
 The sequential pipeline supports Product, Architect, UI/UX, Developer, QA, Debugger and Release roles. Outputs are passed forward as context. Developer must return a structured file manifest; paths, duplicate entries and file sizes are validated. If QA is selected, a negative QA decision stops proposal creation. The provider model and role outputs are stored with the plan and exposed in its detail response. Model selection remains server-controlled; client-supplied model names are not forwarded to the provider.
 
