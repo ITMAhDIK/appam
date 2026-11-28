@@ -143,3 +143,30 @@ def test_checkpoint(client):
                            json={"message": "Before refactor"})
     assert response.status_code == 201
     assert response.json()["version"]["sequence"] == 2
+
+
+def test_workspace_batch_does_not_partially_apply_invalid_payload(client):
+    headers = auth()
+    project_id = create(client, headers)
+    payload = {"batch_id": "invalid-batch", "files": [
+        {"path": "valid.txt", "content": "valid"},
+        {"path": "../escape.txt", "content": "invalid"},
+    ]}
+    response = client.put(f"/v1/projects/{project_id}/workspace/batch",
+                          headers=headers, json=payload)
+    assert response.status_code == 400
+    assert client.get(f"/v1/projects/{project_id}/files", headers=headers).json()["total"] == 0
+    assert client.get(f"/v1/projects/{project_id}/versions", headers=headers).json()["total"] == 1
+
+
+def test_workspace_batch_rejects_reused_key_with_different_message(client):
+    headers = auth()
+    project_id = create(client, headers)
+    first = {"batch_id": "same-key", "message": "first", "files": [
+        {"path": "Main.kt", "content": "class Main"}
+    ]}
+    assert client.put(f"/v1/projects/{project_id}/workspace/batch",
+                      headers=headers, json=first).status_code == 200
+    changed = {**first, "message": "second"}
+    assert client.put(f"/v1/projects/{project_id}/workspace/batch",
+                      headers=headers, json=changed).status_code == 409
