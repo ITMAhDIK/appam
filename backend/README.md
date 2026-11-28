@@ -39,7 +39,12 @@ Local setup:
 ```bash
 cd backend
 cp .env.example .env
-# Replace IDENTITY_POSTGRES_PASSWORD, IDENTITY_JWT_SECRET and IDENTITY_OTP_PEPPER.
+# Generate independent 32-byte secrets (hex is URL-safe for the PostgreSQL DSN):
+openssl rand -hex 32
+openssl rand -hex 32
+openssl rand -hex 32
+# Put the three outputs into IDENTITY_POSTGRES_PASSWORD, IDENTITY_JWT_SECRET and IDENTITY_OTP_PEPPER.
+# Also set ADMIN_INTERNAL_TOKEN to its own random value and configure the SMS/SMTP provider.
 docker compose up --build -d
 # The identity-migrate one-shot service runs before Identity/Gateway start.
 # It preserves any previous SQLite-backed accounts and safely skips on a fresh install.
