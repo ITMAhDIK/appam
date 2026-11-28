@@ -2,9 +2,6 @@
  "use strict";
  const $=s=>document.querySelector(s);
  const params=new URLSearchParams(location.search);
- const gatewayBase=(localStorage.getItem("appam.gatewayBase")||"http://localhost:8080/api").replace(/\/+$/,"");
- const billingBase=gatewayBase+"/billing";
- const token=localStorage.getItem("appam.accessToken")||localStorage.getItem("appam.access_token")||"";
  const format=n=>Number(n||0).toLocaleString("fa-IR");
  const toast=message=>{const el=$("#billingToast");el.textContent=message;el.classList.add("show");clearTimeout(window.__billingToastTimer);window.__billingToastTimer=setTimeout(()=>el.classList.remove("show"),3500);};
  function notice(message,isError=false){const el=$("#billingNotice");el.hidden=false;el.classList.toggle("error",isError);el.textContent=message;}
@@ -95,7 +92,7 @@
   }catch(error){notice(error.message,true);toast(error.message);}
  });
  $("#refreshBilling").addEventListener("click",async()=>{try{await refresh();toast("اطلاعات حساب به‌روز شد.");}catch(error){notice(error.message,true);}});
- if(!token&&!window.AppamAuth?.getRefreshToken()){showAuth();}else{showApp();refresh().catch(error=>notice(error.message,true));}
+ if(!window.AppamAuth||!window.AppamAuth.hasSession()){showAuth();}else{showApp();refresh().catch(error=>notice(error.message,true));}
  if(params.get("payment")==="success"){notice("بازگشت از درگاه انجام شد؛ وضعیت پرداخت و کیف پول را تازه‌سازی کن.");}
  if(params.get("payment")==="failed"){notice("پرداخت تکمیل نشد. وضعیت سفارش را بررسی کن.",true);}
 })();
