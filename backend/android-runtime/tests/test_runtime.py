@@ -256,3 +256,43 @@ def test_runtime_websocket_authenticates_before_streaming_frames_and_forwards_to
                     break
         assert acknowledged
     c.close()
+
+
+def test_development_software_acceleration_is_opt_in_and_reports_real_emulator_capabilities(monkeypatch):
+    monkeypatch.setattr(runtime, "APP_ENV", "development")
+    monkeypatch.setattr(runtime, "ACCELERATOR_MODE", "software")
+    monkeypatch.setattr(runtime, "ALLOW_SOFTWARE_ACCELERATION", True)
+    monkeypatch.setattr(runtime, "android_sdk_preflight", lambda: (True, "Android SDK ready."))
+    monkeypatch.setattr(runtime, "detect_kvm", lambda: (False, "KVM is not mounted."))
+    capabilities = runtime.runtime_capabilities()
+    assert capabilities["status"] == "ready"
+    assert capabilities["kvm"] is False
+    assert capabilities["hardware_acceleration"] is False
+    assert capabilities["acceleration_mode"] == "software"
+    assert capabilities["android_emulator"] is True
+    assert capabilities["apk_execution"] is True
+    assert capabilities["screen_stream"] is True
+    assert capabilities["touch_input"] is True
+
+
+def test_software_acceleration_is_never_allowed_in_production(monkeypatch):
+    monkeypatch.setattr(runtime, "APP_ENV", "production")
+    monkeypatch.setattr(runtime, "ACCELERATOR_MODE", "software")
+    monkeypatch.setattr(runtime, "ALLOW_SOFTWARE_ACCELERATION", True)
+    monkeypatch.setattr(runtime, "android_sdk_preflight", lambda: (True, "Android SDK ready."))
+    monkeypatch.setattr(runtime, "detect_kvm", lambda: (False, "KVM is not mounted."))
+    capabilities = runtime.runtime_capabilities()
+    assert capabilities["status"] == "unavailable"
+    assert capabilities["acceleration_mode"] is None
+    assert capabilities["android_emulator"] is False
+
+
+def test_software_acceleration_remains_disabled_without_explicit_opt_in(monkeypatch):
+    monkeypatch.setattr(runtime, "APP_ENV", "development")
+    monkeypatch.setattr(runtime, "ACCELERATOR_MODE", "software")
+    monkeypatch.setattr(runtime, "ALLOW_SOFTWARE_ACCELERATION", False)
+    monkeypatch.setattr(runtime, "android_sdk_preflight", lambda: (True, "Android SDK ready."))
+    monkeypatch.setattr(runtime, "detect_kvm", lambda: (False, "KVM is not mounted."))
+    capabilities = runtime.runtime_capabilities()
+    assert capabilities["status"] == "unavailable"
+    assert capabilities["android_emulator"] is False
