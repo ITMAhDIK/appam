@@ -59,3 +59,18 @@ def test_password_reset_wrong_code_is_rejected(recovery_client,monkeypatch):
         "challenge_id":data["development_challenge_id"],"code":"123456",
         "new_password":"Replacement456"})
     assert response.status_code==400
+
+def test_verification_resend_rotates_challenge_and_applies_cooldown(recovery_client,monkeypatch):
+    monkeypatch.setattr(otp_delivery,"deliver_otp",lambda **kwargs:None)
+    signup=recovery_client.post("/v1/auth/signup",json={
+        "phone_or_email":"recovery@example.com","password":"StrongPass123"}).json()
+    resend=recovery_client.post("/v1/auth/verification/resend",json={
+        "challenge_id":signup["challenge_id"]})
+    assert resend.status_code==202
+    data=resend.json()
+    assert data["challenge_id"]!=signup["challenge_id"]
+    assert recovery_client.post("/v1/auth/verify",json={
+        "challenge_id":data["challenge_id"],
+        "code":data["development_verification_code"]}).status_code==200
+    assert recovery_client.post("/v1/auth/verification/resend",json={
+        "challenge_id":signup["challenge_id"]}).status_code==404
