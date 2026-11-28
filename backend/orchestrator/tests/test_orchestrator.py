@@ -84,6 +84,55 @@ def make_project(client,headers):
     return result.json()["project"]["id"]
 
 
+def test_studio_chat_runs_developer_and_qa_and_persists_real_files(clients, monkeypatch):
+    pc, oc = clients
+    headers = auth()
+    pid = make_project(pc, headers)
+    seed = mock_generated_files("Demo App", "A project for testing Studio AI edits")
+    applied = pc.put(f"/v1/projects/{pid}/workspace/batch", headers=headers, json={
+        "batch_id": "seed-studio-chat", "message": "seed", "files": seed})
+    assert applied.status_code == 200
+    calls = []
+    async def fake_pipeline(*, project_name, idea, selected_agents, feedback="", model_hint="appam-managed",
+                            phase="full", prior_outputs=None):
+        calls.append((phase, selected_agents, idea, prior_outputs))
+        assert phase == "execution"
+        assert "User change request: Add a settings screen" in idea
+        assert any(item["path"].endswith("MainActivity.kt")
+                   for item in prior_outputs["studio_context"]["existing_files"])
+        files = [*seed, {"path": "app/src/main/java/com/appam/demoapp/Settings.kt",
+                         "content": "package com.appam.demoapp\\nclass Settings",
+                         "content_type": "text/x-kotlin"}]
+        return {"files": files, "agent_results": {"qa": {"approved": True}},
+                "provider_model": "test-model", "usage_records": []}
+    monkeypatch.setattr(orchestrator, "run_agent_pipeline", fake_pipeline)
+    response = oc.post(f"/v1/projects/{pid}/chat", headers=headers,
+                       json={"message": "Add a settings screen"})
+    assert response.status_code == 200, response.text
+    assert calls and calls[0][1] == ["developer", "qa"]
+    assert response.json()["files"] == len(seed) + 1
+    files = pc.get(f"/v1/projects/{pid}/files", headers=headers).json()
+    assert files["total"] == len(seed) + 1
+    assert any(item["path"].endswith("Settings.kt") for item in files["items"])
+
+
+def test_studio_chat_fails_closed_when_qa_does_not_approve(clients, monkeypatch):
+    pc, oc = clients
+    headers = auth()
+    pid = make_project(pc, headers)
+    seed = mock_generated_files("Demo App", "A project for testing Studio QA")
+    pc.put(f"/v1/projects/{pid}/workspace/batch", headers=headers, json={
+        "batch_id": "seed-studio-qa", "message": "seed", "files": seed})
+    async def rejected(**kwargs):
+        return {"files": seed, "agent_results": {"qa": {"approved": False}},
+                "provider_model": "test-model", "usage_records": []}
+    monkeypatch.setattr(orchestrator, "run_agent_pipeline", rejected)
+    response = oc.post(f"/v1/projects/{pid}/chat", headers=headers,
+                       json={"message": "Add a settings screen"})
+    assert response.status_code == 502
+    assert pc.get(f"/v1/projects/{pid}/files", headers=headers).json()["total"] == len(seed)
+
+
 def test_plan_requires_auth_and_owned_project(clients):
     pc,oc=clients; owner=auth(); pid=make_project(pc,owner)
     body={"project_id":pid,"idea":"A useful app idea with enough detail to proceed"}
