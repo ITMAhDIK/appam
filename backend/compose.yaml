@@ -26,6 +26,21 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+  identity-migrate:
+    build: ./identity
+    command: ["python", "migrate_sqlite_to_postgres.py"]
+    restart: "no"
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_DATABASE_URL: postgresql://appam_identity:${IDENTITY_POSTGRES_PASSWORD:-appam-local-dev-only}@identity-db:5432/appam_identity
+      IDENTITY_LEGACY_DATABASE_PATH: /legacy-data/identity.sqlite3
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      IDENTITY_OTP_PEPPER: ${IDENTITY_OTP_PEPPER:-}
+    volumes:
+      - identity_data:/legacy-data:ro
+    depends_on:
+      identity-db:
+        condition: service_healthy
   identity:
     build: ./identity
     expose: ["8001"]
@@ -54,6 +69,8 @@ services:
     depends_on:
       identity-db:
         condition: service_healthy
+      identity-migrate:
+        condition: service_completed_successfully
   orchestrator:
     build: ./orchestrator
     expose: ["8002"]
