@@ -1,0 +1,163 @@
+name: Deploy Android Runtime to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type deploy-production to build and deploy the KVM-backed Runtime service.
+        required: true
+        type: choice
+        options:
+          - do-not-deploy
+          - deploy-production
+      gateway_namespace:
+        description: Kubernetes namespace containing the API Gateway Deployment.
+        required: true
+        default: appam
+        type: string
+      gateway_deployment:
+        description: Existing API Gateway Deployment name.
+        required: true
+        default: gateway
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: appam-android-runtime-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: inputs.confirm == 'deploy-production'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 45
+    env:
+      IMAGE: ghcr.io/itmahdik/appam-android-runtime:${{ github.sha }}
+      RUNTIME_NAMESPACE: appam-runtime
+      GATEWAY_NAMESPACE: ${{ inputs.gateway_namespace }}
+      GATEWAY_DEPLOYMENT: ${{ inputs.gateway_deployment }}
+    steps:
+      - name: Checkout the exact approved commit
+        uses: actions/checkout@v4
+
+      - name: Validate protected production credentials
+        env:
+          KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG_B64 }}
+          IDENTITY_JWT_SECRET: ${{ secrets.IDENTITY_JWT_SECRET }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$KUBE_CONFIG_B64" || { echo "Missing production environment secret: KUBE_CONFIG_B64"; exit 1; }
+          test -n "$IDENTITY_JWT_SECRET" || { echo "Missing production environment secret: IDENTITY_JWT_SECRET"; exit 1; }
+          test "${#IDENTITY_JWT_SECRET}" -ge 32 || { echo "IDENTITY_JWT_SECRET must be at least 32 characters."; exit 1; }
+          test -n "$GHCR_USERNAME" || { echo "Missing production environment secret: GHCR_USERNAME"; exit 1; }
+          test -n "$GHCR_READ_TOKEN" || { echo "Missing production environment secret: GHCR_READ_TOKEN"; exit 1; }
+
+      - name: Build and publish immutable Runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend/android-runtime
+          push: true
+          tags: ${{ env.IMAGE }}
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure the approved production Kubernetes context
+        env:
+          KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG_B64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.kube"
+          printf '%s' "$KUBE_CONFIG_B64" | base64 --decode > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl cluster-info
+          kubectl get nodes
+
+      - name: Verify a Ready KVM node and the existing Build and Gateway Services
+        run: |
+          set -euo pipefail
+          KVM_NODES="$(kubectl get nodes -l appam.io/kvm=true --no-headers 2>/dev/null | awk '$2 == "Ready" {print $1}')"
+          if [ -z "$KVM_NODES" ]; then
+            echo "No Ready KVM-labeled node exists. Run scripts/prepare_android_kvm_node.sh against the verified KVM worker, then retry."
+            exit 1
+          fi
+          echo "Eligible KVM node(s):"
+          printf '%s\n' "$KVM_NODES"
+          kubectl get service android-build -n appam-builds
+          kubectl get deployment "$GATEWAY_DEPLOYMENT" -n "$GATEWAY_NAMESPACE"
+
+      - name: Apply Runtime namespace, Identity secret and GHCR pull secret
+        env:
+          IDENTITY_JWT_SECRET: ${{ secrets.IDENTITY_JWT_SECRET }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          kubectl create namespace "$RUNTIME_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create secret generic appam-runtime-secrets \
+            --namespace "$RUNTIME_NAMESPACE" \
+            --from-literal=identity-jwt-secret="$IDENTITY_JWT_SECRET" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create secret docker-registry appam-ghcr-pull \
+            --namespace "$RUNTIME_NAMESPACE" \
+            --docker-server=ghcr.io \
+            --docker-username="$GHCR_USERNAME" \
+            --docker-password="$GHCR_READ_TOKEN" \
+            --docker-email=noreply@github.com \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy the isolated Android Runtime microservice
+        run: |
+          set -euo pipefail
+          kubectl apply -f backend/android-runtime/kubernetes/deployment.yaml
+          kubectl set image deployment/android-runtime \
+            android-runtime="$IMAGE" \
+            --namespace "$RUNTIME_NAMESPACE"
+          kubectl rollout status deployment/android-runtime \
+            --namespace "$RUNTIME_NAMESPACE" --timeout=10m
+
+      - name: Connect API Gateway to the Runtime Service
+        run: |
+          set -euo pipefail
+          kubectl set env deployment/"$GATEWAY_DEPLOYMENT" \
+            --namespace "$GATEWAY_NAMESPACE" \
+            ANDROID_RUNTIME_URL="http://android-runtime.$RUNTIME_NAMESPACE.svc.cluster.local:8008"
+          kubectl rollout status deployment/"$GATEWAY_DEPLOYMENT" \
+            --namespace "$GATEWAY_NAMESPACE" --timeout=5m
+
+      - name: Verify Production Runtime health and hardware acceleration
+        run: |
+          set -euo pipefail
+          kubectl port-forward service/android-runtime 18008:8008 \
+            --namespace "$RUNTIME_NAMESPACE" > "$RUNNER_TEMP/runtime-port-forward.log" 2>&1 &
+          PORT_FORWARD_PID=$!
+          trap 'kill "$PORT_FORWARD_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:18008/health > "$RUNNER_TEMP/runtime-health.json"; then
+              cat "$RUNNER_TEMP/runtime-health.json"
+              grep -q '"status":"ready"' "$RUNNER_TEMP/runtime-health.json"
+              grep -q '"kvm":true' "$RUNNER_TEMP/runtime-health.json"
+              grep -q '"apk_execution":true' "$RUNNER_TEMP/runtime-health.json"
+              grep -q '"screen_stream":true' "$RUNNER_TEMP/runtime-health.json"
+              grep -q '"touch_input":true' "$RUNNER_TEMP/runtime-health.json"
+              exit 0
+            fi
+            sleep 5
+          done
+          cat "$RUNNER_TEMP/runtime-port-forward.log"
+          kubectl describe pods -n "$RUNTIME_NAMESPACE"
+          exit 1
+
+      - name: Record deployed image and runtime state
+        if: always()
+        run: |
+          kubectl get deployment android-runtime -n "$RUNTIME_NAMESPACE" -o wide || true
+          kubectl get pods -n "$RUNTIME_NAMESPACE" -o wide || true
+          kubectl get service android-runtime -n "$RUNTIME_NAMESPACE" -o wide || true
+          kubectl get deployment "$GATEWAY_DEPLOYMENT" -n "$GATEWAY_NAMESPACE" -o wide || true
