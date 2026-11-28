@@ -65,7 +65,7 @@ class BillingInProcessAsyncClient:
         self.billing_client = TestClient(billing.app)
 
     def build_request(self, method, url, **kwargs):
-        return SimpleNamespace(method=method, url=url, kwargs=kwargs)
+        return SimpleNamespace(method=method, url=gateway.httpx.URL(url), kwargs=kwargs)
 
     async def send(self, request, stream=True):
         self.requests.append(request)
