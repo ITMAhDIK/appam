@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -33,8 +35,19 @@ def migrate_sqlite_to_postgres(source_path: str | Path, database_url: str) -> di
     if not database_url.startswith(("postgres://", "postgresql://")):
         raise RuntimeError("IDENTITY_DATABASE_URL must point to PostgreSQL.")
 
-    source = sqlite3.connect(f"file:{source_path.resolve().as_posix()}?mode=ro", uri=True)
+    # The legacy volume is intentionally mounted read-only. Copy the database and
+    # any SQLite sidecars to a writable temporary directory before opening it.
+    temporary_directory = tempfile.TemporaryDirectory(prefix="appam-identity-migration-")
+    local_source_path = Path(temporary_directory.name) / source_path.name
+    shutil.copy2(source_path, local_source_path)
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(str(source_path) + suffix)
+        if sidecar.is_file():
+            shutil.copy2(sidecar, Path(str(local_source_path) + suffix))
+
+    source = sqlite3.connect(str(local_source_path))
     source.row_factory = sqlite3.Row
+    source.execute("PRAGMA query_only = ON")
     try:
         available = {
             row["name"] for row in source.execute(
@@ -138,6 +151,7 @@ def migrate_sqlite_to_postgres(source_path: str | Path, database_url: str) -> di
         return {"status": "migrated", "counts": counts}
     finally:
         source.close()
+        temporary_directory.cleanup()
 
 
 def main() -> int:
