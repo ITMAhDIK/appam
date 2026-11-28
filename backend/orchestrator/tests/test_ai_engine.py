@@ -241,3 +241,26 @@ def test_product_plan_validator_rejects_bad_feature_and_empty_sections():
     invalid = {**valid, "mvp_features": []}
     with pytest.raises(ai_engine.AgentOutputError, match="mvp_features"):
         ai_engine._validate_product_plan(invalid)
+
+
+@pytest.mark.asyncio
+async def test_conversation_agent_returns_normal_answer_without_code_manifest(monkeypatch):
+    captured = {}
+
+    async def fake_call_model(*, system_prompt, user_prompt, model_hint, agent_role=None):
+        captured.update(system=system_prompt, prompt=user_prompt, role=agent_role)
+        return "برای افزودن صفحه ورود، از Identity Service استفاده کن.", "conversation-test-model"
+
+    monkeypatch.setattr(ai_engine, "call_model", fake_call_model)
+    result = await ai_engine.run_conversation_agent(
+        project_name="Demo",
+        message="چطور کاربر را وارد اپلیکیشن کنم؟",
+        history=[{"role": "user", "content": "سلام"},
+                 {"role": "assistant", "content": "سلام، چطور کمک کنم؟"}],
+    )
+    assert result["message"].startswith("برای افزودن صفحه ورود")
+    assert result["provider_model"] == "conversation-test-model"
+    assert captured["role"] == "architect"
+    assert "چطور کاربر را وارد اپلیکیشن کنم؟" in captured["prompt"]
+    assert "سلام، چطور کمک کنم؟" in captured["prompt"]
+    assert "Do not claim that source files were changed" in captured["system"]
