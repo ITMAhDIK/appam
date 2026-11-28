@@ -99,3 +99,24 @@ def test_project_create_route_is_allowlisted_but_internal_paths_are_not():
     assert gateway.route_allowed("projects", "v1/projects/project-123", "GET") is True
     assert gateway.route_allowed("projects", "internal/admin/projects", "GET") is False
     assert gateway.route_allowed("projects", "v1/projects/../users", "GET") is False
+
+
+def test_orchestrator_plan_routes_are_allowlisted_but_internal_paths_are_not():
+    assert gateway.route_allowed("orchestrator", "v1/plans", "POST") is True
+    assert gateway.route_allowed("orchestrator", "v1/plans", "GET") is True
+    assert gateway.route_allowed("orchestrator", "v1/plans/plan-123", "GET") is True
+    assert gateway.route_allowed("orchestrator", "v1/plans/plan-123/approve", "POST") is True
+    assert gateway.route_allowed("orchestrator", "v1/plans/plan-123/changes", "POST") is True
+    assert gateway.route_allowed("orchestrator", "v1/plans/plan-123/approve", "GET") is False
+    assert gateway.route_allowed("orchestrator", "internal/usage", "POST") is False
+
+
+def test_android_build_routes_are_allowlisted_with_owner_scoped_methods():
+    assert gateway.route_allowed("build", "v1/builds", "POST") is True
+    assert gateway.route_allowed("build", "v1/builds", "GET") is True
+    assert gateway.route_allowed("build", "v1/builds/build-123", "GET") is True
+    assert gateway.route_allowed("build", "v1/builds/build-123/logs", "GET") is True
+    assert gateway.route_allowed("build", "v1/builds/build-123/artifact", "GET") is True
+    assert gateway.route_allowed("build", "v1/builds/build-123", "DELETE") is True
+    assert gateway.route_allowed("build", "v1/builds/build-123/artifact", "DELETE") is False
+    assert gateway.route_allowed("build", "internal/builds", "GET") is False
