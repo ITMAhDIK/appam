@@ -204,6 +204,10 @@ async def proxy_websocket(websocket:WebSocket,service:str,path:str):
    for task in pending:
     task.cancel()
    await asyncio.gather(*tasks,return_exceptions=True)
+   try:
+    await websocket.close(code=1000)
+   except RuntimeError:
+    pass
  except WebSocketDisconnect:
   return
  except Exception:
