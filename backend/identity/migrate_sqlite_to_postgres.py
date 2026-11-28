@@ -159,6 +159,11 @@ def main() -> int:
     database_url = os.getenv("IDENTITY_DATABASE_URL", "").strip()
     if not database_url:
         raise RuntimeError("Set IDENTITY_DATABASE_URL before running the migration.")
+    # The Compose migration job runs before the Identity API is started, so it
+    # must create the target schema and seed the role catalogue itself.
+    from app import init_db
+
+    init_db()
     result = migrate_sqlite_to_postgres(source_path, database_url)
     print(result)
     return 0
