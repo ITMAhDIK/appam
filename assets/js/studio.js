@@ -2,7 +2,8 @@
  "use strict";
  const $=s=>document.querySelector(s),params=new URLSearchParams(location.search);
  const name=params.get("name")||"پروژه جدید",idea=params.get("idea")||"";
- const projectId=params.get("project_id")||params.get("projectId")||"";\n let selectedVersionId=params.get("project_version_id")||params.get("version_id")||"";
+ const projectId=params.get("project_id")||params.get("projectId")||"";
+ let selectedVersionId=params.get("project_version_id")||params.get("version_id")||"";
  const apiBase=((window.APPAM_CONFIG&&window.APPAM_CONFIG.apiBase)||localStorage.getItem("appam.apiBase")||"").replace(/\/+$/,"");
  const token=(window.AppamAuth&&window.AppamAuth.getAccessToken())||sessionStorage.getItem("appam.accessToken")||"";
  let previewSession=null,streamController=null,selectedDevice="phone";
