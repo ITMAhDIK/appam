@@ -97,10 +97,10 @@
   if(detail)detail.textContent="در حال بررسی Android Emulator، ADB و KVM…";
   try{
    runtimeCapabilities=await serviceApi("runtime","v1/runtime/capabilities");
-   const ready=Boolean(runtimeCapabilities&&runtimeCapabilities.kvm===true&&
+   const ready=Boolean(runtimeCapabilities&&runtimeCapabilities.status==="ready"&&
     runtimeCapabilities.android_emulator===true&&runtimeCapabilities.apk_execution===true&&
     runtimeCapabilities.screen_stream===true&&runtimeCapabilities.touch_input===true);
-   if(detail)detail.textContent=ready?"Runtime آماده است؛ KVM و ADB فعال‌اند.":(runtimeCapabilities.message||"Runtime روی KVM آماده نیست.");
+   if(detail)detail.textContent=ready?(runtimeCapabilities.acceleration_mode==="kvm"?"Runtime آماده است؛ KVM و ADB فعال‌اند.":"Runtime توسعه آماده است؛ Emulator با شتاب‌دهی نرم‌افزاری اجرا می‌شود."):(runtimeCapabilities.message||"Runtime برای اجرای Emulator آماده نیست.");
    const tab=$("#emulatorTab");
    if(tab){tab.disabled=!ready;tab.textContent=ready?"Android Emulator":"Android Emulator · غیرفعال";}
    return ready;
