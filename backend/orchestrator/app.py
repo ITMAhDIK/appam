@@ -7,7 +7,7 @@ from typing import AsyncGenerator, Generator
 import httpx, jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
-from ai_engine import AIConfigurationError, AIProviderError, AgentOutputError, run_agent_pipeline
+from ai_engine import AIConfigurationError, AIProviderError, AgentOutputError, run_agent_pipeline, run_conversation_agent
 
 SERVICE_VERSION = "1.0.0"
 DATABASE_PATH = os.getenv("ORCHESTRATOR_DATABASE_PATH", "/data/orchestrator.sqlite3")
@@ -159,7 +159,8 @@ class StudioConversationCreate(BaseModel):
 
 
 class StudioChatRequest(BaseModel):
-    message: str = Field(min_length=3, max_length=4000)
+    message: str = Field(min_length=1, max_length=4000)
+    mode: str = Field(default="edit", pattern=r"^(chat|edit)$")
     conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 AGENTS = {"product", "architect", "uiux", "developer", "qa", "debugger", "release"}
@@ -327,6 +328,51 @@ async def studio_chat(project_id: str, payload: StudioChatRequest,
         conn.execute("UPDATE studio_conversations SET updated_at=? WHERE id=?",
                      (timestamp, conversation_id))
 
+    if payload.mode == "chat":
+        with db() as conn:
+            previous_rows = conn.execute(
+                """SELECT role,content FROM studio_messages
+                   WHERE conversation_id=? AND id<>? AND status='completed'
+                   ORDER BY rowid DESC LIMIT 20""",
+                (conversation_id, user_message_id),
+            ).fetchall()
+        history = [{"role": row["role"], "content": row["content"]}
+                   for row in reversed(previous_rows)]
+        try:
+            answer = await run_conversation_agent(
+                project_name=project.get("name", "Appam project"),
+                message=payload.message, history=history)
+        except AIConfigurationError as exc:
+            return fail(503, str(exc))
+        except AIProviderError as exc:
+            return fail(503, str(exc))
+        except AgentOutputError as exc:
+            return fail(502, str(exc))
+        except Exception:
+            return fail(502, "Studio conversation failed unexpectedly.")
+        assistant_message = answer["message"]
+        completed_at = now_ts()
+        await publish_usage_records(
+            {"usage_records": answer.get("usage_records", [])},
+            user["id"], project_id, conversation_id)
+        with db() as conn:
+            conn.execute("UPDATE studio_messages SET status='completed' WHERE id=?",
+                         (user_message_id,))
+            conn.execute(
+                """INSERT INTO studio_messages(
+                    id,conversation_id,owner_id,role,content,status,metadata_json,created_at
+                ) VALUES(?,?,?,'assistant',?,'completed',?,?)""",
+                (str(uuid.uuid4()), conversation_id, user["id"], assistant_message,
+                 json.dumps({"provider_model": answer.get("provider_model")}, ensure_ascii=False),
+                 completed_at),
+            )
+            conn.execute("UPDATE studio_conversations SET updated_at=? WHERE id=?",
+                         (completed_at, conversation_id))
+        return {"project_id": project_id, "conversation_id": conversation_id,
+                "mode": "chat", "applied": False,
+                "assistant_message": assistant_message,
+                "provider_model": answer.get("provider_model")}
+
     def fail(status_code: int, detail: str):
         failed_at = now_ts()
         with db() as conn:
@@ -453,7 +499,7 @@ async def studio_chat(project_id: str, payload: StudioChatRequest,
         conn.execute("UPDATE studio_conversations SET updated_at=? WHERE id=?",
                      (completed_at, conversation_id))
     return {"project_id": project_id, "conversation_id": conversation_id,
-        "applied": True, "version": response.json().get("version"),
+        "mode": "edit", "applied": True, "version": response.json().get("version"),
         "files": len(files), "provider_model": pipeline.get("provider_model"),
         "agent_results": pipeline.get("agent_results", {}),
         "assistant_message": assistant_message,
