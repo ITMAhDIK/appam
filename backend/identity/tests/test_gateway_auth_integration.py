@@ -25,6 +25,7 @@ def gateway_identity_client(tmp_path, monkeypatch):
     import app as identity
     import security_routes
 
+    identity.IDENTITY_DATABASE_URL = ""
     identity.DATABASE_PATH = str(database_path)
     identity.APP_ENV = "test"
     identity.JWT_SECRET = "gateway-integration-test-secret-at-least-32"
