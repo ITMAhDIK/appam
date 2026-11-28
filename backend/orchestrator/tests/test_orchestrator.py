@@ -140,3 +140,32 @@ def test_changes_are_rejected_after_execution(clients):
     assert oc.post(f"/v1/plans/{plan['id']}/approve",headers=headers).status_code==200
     assert oc.post(f"/v1/plans/{plan['id']}/changes",headers=headers,
       json={"feedback":"Please change the layout"}).status_code==409
+
+
+
+def test_missing_managed_provider_fails_closed_without_persisting_plan(clients,monkeypatch):
+    pc,oc=clients; headers=auth(); pid=make_project(pc,headers)
+    async def unavailable(**kwargs):
+        raise orchestrator.AIConfigurationError("Managed AI is not configured.")
+    monkeypatch.setattr(orchestrator,"run_agent_pipeline",unavailable)
+    response=oc.post("/v1/plans",headers=headers,json={"project_id":pid,
+      "idea":"A secure personal finance app with budgeting and reports"})
+    assert response.status_code==503
+    assert oc.get("/v1/plans",headers=headers).json()["total"]==0
+    assert pc.get(f"/v1/projects/{pid}/files",headers=headers).json()["total"]==0
+
+
+def test_failed_revision_generation_restores_previous_approval_state(clients,monkeypatch):
+    pc,oc=clients; headers=auth(); pid=make_project(pc,headers)
+    plan=oc.post("/v1/plans",headers=headers,json={"project_id":pid,
+      "idea":"A secure personal finance app with budgeting and reports"}).json()["plan"]
+    async def unavailable(**kwargs):
+        raise orchestrator.AIProviderError("provider temporarily unavailable")
+    monkeypatch.setattr(orchestrator,"run_agent_pipeline",unavailable)
+    response=oc.post(f"/v1/plans/{plan['id']}/changes",headers=headers,
+      json={"feedback":"Add a category budget screen"})
+    assert response.status_code==503
+    current=oc.get(f"/v1/plans/{plan['id']}",headers=headers).json()["plan"]
+    assert current["state"]=="awaiting_approval"
+    assert current["revision"]==1
+    assert pc.get(f"/v1/projects/{pid}/files",headers=headers).json()["total"]==0
