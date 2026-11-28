@@ -203,7 +203,7 @@ def render_document(manifest: dict, device: str = "phone") -> str:
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>{html.escape(app["name"])} · Appam Preview</title>
 <style>
 *{{box-sizing:border-box}}html,body{{margin:0;min-height:100%;font-family:Arial,Tahoma,sans-serif;background:{background};color:{foreground}}}
