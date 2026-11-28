@@ -219,18 +219,10 @@
    logs("Run: APK build queued · "+build.id,"log-info");
    $("#buildBtn").disabled=true;$("#buildBtn").textContent="در حال ساخت APK…";
    const completed=await pollBuild(build.id);
-   const artifact=await window.AppamAuth.requestRaw("build","v1/builds/"+encodeURIComponent(build.id)+"/artifact");
-   const apk=await artifact.blob();
-   if(apk.size<4)throw new Error("فایل APK خروجی خالی است.");
-   $("#runtimeStreamStatus").textContent="در حال ارسال APK به Android Runtime…";
+   $("#runtimeStreamStatus").textContent="در حال دریافت و اعتبارسنجی APK در Android Runtime…";
    const created=await serviceApi("runtime","v1/runtime/sessions",{
     method:"POST",
-    headers:{
-     "Content-Type":"application/vnd.android.package-archive",
-     "X-Appam-Project-Id":projectId,
-     "X-Appam-Build-Id":build.id
-    },
-    body:apk
+    body:JSON.stringify({project_id:projectId,build_id:build.id})
    });
    runtimeSession=created&&created.session;
    if(!runtimeSession||!runtimeSession.id)throw new Error("Runtime Service نشست اجرای Emulator را ایجاد نکرد.");
