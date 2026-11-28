@@ -119,6 +119,12 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS login_attempts (
           contact TEXT NOT NULL, attempted_at INTEGER NOT NULL, succeeded INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS password_reset_challenges (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+          consumed_at INTEGER, created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_password_reset_user_time ON password_reset_challenges(user_id, created_at);
         CREATE INDEX IF NOT EXISTS idx_login_attempts_contact_time ON login_attempts(contact, attempted_at);
         CREATE INDEX IF NOT EXISTS idx_refresh_user ON refresh_tokens(user_id);
         """)
@@ -452,3 +458,7 @@ def set_user_status(user_id: str, payload: UserStatusRequest,
         if result.rowcount == 0:
             raise HTTPException(status_code=404, detail="User not found.")
         return {"user_id": user_id, "is_active": payload.is_active}
+
+
+from security_routes import router as security_router
+app.include_router(security_router)
