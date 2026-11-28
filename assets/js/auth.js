@@ -126,11 +126,14 @@
     const refreshToken = sessionStorage.getItem(REFRESH_KEY);
     try {
       if (refreshToken) {
-        await fetch(endpoint("identity", "v1/auth/logout"), {
+        const response = await fetch(endpoint("identity", "v1/auth/logout"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ refresh_token: refreshToken })
         });
+        if (!response.ok && response.status !== 401) {
+          throw errorFrom(response, await readPayload(response));
+        }
       }
     } finally {
       clearSession();
