@@ -16,7 +16,7 @@ import sqlite3
 import time
 import uuid
 import zipfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -57,14 +57,22 @@ processes: dict[str, dict[str, Any]] = {}
 session_lock = asyncio.Lock()
 
 
-def db() -> sqlite3.Connection:
+@contextmanager
+def db():
     Path(DATABASE_PATH).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DATABASE_PATH, timeout=20)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=20000")
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -218,17 +226,11 @@ async def async_command(*args: str, timeout: int = 30, binary: bool = False) -> 
 
 async def create_avd(avd_name: str) -> None:
     AVD_HOME.mkdir(parents=True, exist_ok=True)
-    rc, out, err = await async_command(
-        str(AVDMANAGER_BIN), "--verbose", "create", "avd",
+    rc, out, err = await asyncio.to_thread(
+        run_command, str(AVDMANAGER_BIN), "create", "avd",
         "--name", avd_name, "--package", SYSTEM_IMAGE, "--device", "pixel_2", "--force",
-        timeout=120,
+        timeout=120, input_text="no\n",
     )
-    # Some sdkmanager versions prompt for a custom hardware profile; the default is No.
-    if rc != 0:
-        rc, out, err = await async_command(
-            str(AVDMANAGER_BIN), "create", "avd", "--name", avd_name,
-            "--package", SYSTEM_IMAGE, "--device", "pixel_2", "--force", timeout=120,
-        )
     if rc != 0:
         raise RuntimeError(f"Could not create Android Virtual Device: {(err or out)[-700:]}")
 
@@ -370,6 +372,11 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Appam Android Runtime Service", version=SERVICE_VERSION, lifespan=lifespan)
 
 
+@app.get("/health/live")
+async def liveness():
+    return {"service": "android-runtime", "status": "alive", "version": SERVICE_VERSION}
+
+
 @app.get("/health")
 async def health():
     capabilities = runtime_capabilities()
@@ -433,6 +440,7 @@ async def create_runtime_session(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         active_total = conn.execute(
             "SELECT COUNT(*) FROM runtime_sessions WHERE state IN ('starting','running')"
         ).fetchone()[0]
