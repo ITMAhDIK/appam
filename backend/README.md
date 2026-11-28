@@ -56,6 +56,6 @@ Serve the frontend on `http://localhost:8000` (for example, from the repository 
 
 Set `ADMIN_INTERNAL_TOKEN` to a private random value of at least 32 characters before deployment. The development placeholder is rejected in production by Admin, Projects and Billing. Provider keys remain server-side; do not enter them into Admin UI.
   
-Green unit/API CI tests do not prove live SMS delivery, live AI provider credentials, or production data-tier readiness. Configure Kavenegar/SMTP secrets and run the live AI provider smoke script. Redis-backed distributed throttling, object storage for artifacts, asymmetric JWT/JWKS and the Studio chat/file-editing loop remain production hardening work. Identity now uses PostgreSQL; other services retain their own persistent database volumes and some still use SQLite single-instance storage.
+Green unit/API CI tests do not prove live SMS delivery, live AI provider credentials, or production data-tier readiness. Configure Kavenegar/SMTP secrets and run the live AI provider smoke script. Redis-backed distributed throttling, object storage for artifacts, asymmetric JWT/JWKS and the Studio chat/source-editing loop remain production hardening work. The landing-page plan/approval flow, declarative Preview Engine and Studio APK-build request path are connected to their backend APIs. Identity now uses PostgreSQL; other services retain their own persistent database volumes and some still use SQLite single-instance storage.
 
 Do not expose the development Compose stack directly to the public internet.
