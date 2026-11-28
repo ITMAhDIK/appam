@@ -21,12 +21,14 @@ assert pod["nodeSelector"].get("appam.io/kvm") == "true"
 assert pod["securityContext"]["seccompProfile"]["type"] == "Unconfined"
 assert any(x.get("name") == "appam-ghcr-pull" for x in pod["imagePullSecrets"])
 container = pod["containers"][0]
+assert pod["automountServiceAccountToken"] is False
 assert container["securityContext"]["privileged"] is True
 assert container["env"]
 env = {x["name"]: x.get("value") for x in container["env"]}
 assert env["APP_ENV"] == "production"
 assert env["BUILD_URL"] == "http://android-build.appam-builds.svc.cluster.local:8005"
 assert "ANDROID_RUNTIME_ALLOW_SOFTWARE_ACCELERATION" not in env
+assert "ANDROID_RUNTIME_ACCELERATOR" not in env
 assert any(x.get("name") == "kvm" and x.get("mountPath") == "/dev/kvm" for x in container["volumeMounts"])
 assert any(x.get("name") == "kvm" and x.get("hostPath", {}).get("type") == "CharDevice" for x in pod["volumes"])
 assert container["readinessProbe"]["httpGet"]["path"] == "/health"
@@ -59,7 +61,7 @@ for token in (
     "secrets.GHCR_USERNAME",
     "appam.io/kvm=true",
     "kubectl rollout status deployment/android-runtime",
-    "'\\\"kvm\\\":true'",
+    "grep -q 'kvm' "$RUNNER_TEMP/runtime-health.json"",
 ):
     assert token in production, f"Production workflow missing protected deploy requirement: {token}"
 
