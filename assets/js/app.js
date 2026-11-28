@@ -103,7 +103,8 @@
       try {
         const target = new URL(requestedReturn, location.origin);
         const allowedReturn = target.pathname.endsWith("/studio.html") ||
-          target.pathname.endsWith("/billing.html");
+          target.pathname.endsWith("/billing.html") ||
+          target.pathname.endsWith("/admin.html");
         if (target.origin === location.origin && allowedReturn) {
           location.assign(target.pathname + target.search + target.hash);
           return;
