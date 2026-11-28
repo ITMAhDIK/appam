@@ -8,18 +8,18 @@
   function apiBase() {
     const configured = (window.APPAM_CONFIG && window.APPAM_CONFIG.apiBase) ||
       localStorage.getItem("appam.apiBase") ||
-      (/^(localhost|127\\.0\\.0\\.1)$/.test(location.hostname) ? "http://localhost:8080/api" : "");
-    const base = String(configured || "").trim().replace(/\\/+$/, "");
+      (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? "http://localhost:8080/api" : "");
+    const base = String(configured || "").trim().replace(/\/+$/, "");
     if (!base) throw new Error("آدرس API Gateway تنظیم نشده است. مقدار apiBase را در assets/js/config.js وارد کن.");
     if (location.protocol === "https:" && base.startsWith("http://") &&
-        !/^http:\\/\\/(localhost|127\\.0\\.0\\.1)(:|\\/)/i.test(base)) {
+        !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/i.test(base)) {
       throw new Error("سایت HTTPS نمی‌تواند به API ناامن HTTP متصل شود.");
     }
     return base;
   }
 
   function endpoint(service, path) {
-    return apiBase() + "/" + service + "/" + String(path || "").replace(/^\\/+/, "");
+    return apiBase() + "/" + service + "/" + String(path || "").replace(/^\/+/, "");
   }
 
   function saveSession(payload) {
@@ -86,10 +86,10 @@
     let response;
     try {
       response = await fetch(endpoint(service, path), Object.assign({}, options, { headers }));
-    } catch (error) {
+    } catch (_) {
       throw new Error("ارتباط با API Gateway برقرار نشد. آدرس سرور و دسترسی شبکه را بررسی کن.");
     }
-    let payload = await readPayload(response);
+    const payload = await readPayload(response);
     if (response.status === 401 && allowRefresh &&
         !(service === "identity" && String(path).includes("/auth/refresh")) &&
         sessionStorage.getItem(REFRESH_KEY)) {
