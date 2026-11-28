@@ -7,6 +7,7 @@ before horizontal production deployment.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
 import sqlite3
@@ -90,6 +91,11 @@ def init_db() -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_versions_project_sequence
           ON project_versions(project_id, sequence DESC);
+        CREATE TABLE IF NOT EXISTS workspace_batches (
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          batch_id TEXT NOT NULL, request_hash TEXT NOT NULL, response_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL, PRIMARY KEY(project_id, batch_id)
+        );
         """)
 
 
@@ -400,3 +406,83 @@ def restore_version(project_id: str, version_id: str, user: dict = Depends(curre
         conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (timestamp, project_id))
         version = create_version(conn, project_id, f"Restored version {source['sequence']}")
         return {"restored_from": version_id, "version": version}
+
+
+class BatchFile(BaseModel):
+    path: str = Field(min_length=1, max_length=240)
+    content: str
+    content_type: str = Field(default="text/plain", min_length=1, max_length=120)
+
+
+class WorkspaceBatch(BaseModel):
+    batch_id: str = Field(min_length=1, max_length=100)
+    message: str = Field(default="Agent workspace update", min_length=1, max_length=200)
+    files: list[BatchFile] = Field(min_length=1, max_length=100)
+
+
+@app.put("/v1/projects/{project_id}/workspace/batch")
+def apply_workspace_batch(project_id: str, payload: WorkspaceBatch,
+                          user: dict = Depends(current_user)):
+    """Atomically apply an idempotent group of agent-generated file upserts."""
+    normalized = []
+    seen = set()
+    total_bytes = 0
+    for item in payload.files:
+        path = validate_path(item.path)
+        if path in seen:
+            raise HTTPException(status_code=422, detail="A batch cannot contain duplicate file paths.")
+        seen.add(path)
+        size = len(item.content.encode("utf-8"))
+        if size > MAX_FILE_BYTES:
+            raise HTTPException(status_code=413, detail=f"File exceeds size limit: {path}")
+        total_bytes += size
+        normalized.append({"path": path, "content": item.content,
+                           "content_type": item.content_type, "size_bytes": size})
+    if total_bytes > MAX_SNAPSHOT_BYTES:
+        raise HTTPException(status_code=413, detail="Batch content exceeds workspace snapshot limit.")
+    request_hash = hashlib.sha256(json.dumps(
+        {"message": payload.message, "files": normalized},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
+
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        owned_project(conn, project_id, user["id"])
+        previous = conn.execute(
+            "SELECT request_hash,response_json FROM workspace_batches WHERE project_id=? AND batch_id=?",
+            (project_id, payload.batch_id),
+        ).fetchone()
+        if previous:
+            if previous["request_hash"] != request_hash:
+                raise HTTPException(status_code=409, detail="Batch ID was already used with different content.")
+            return json.loads(previous["response_json"])
+
+        current_count = conn.execute(
+            "SELECT COUNT(*) AS n FROM project_files WHERE project_id=?", (project_id,)
+        ).fetchone()["n"]
+        existing_paths = {row["path"] for row in conn.execute(
+            "SELECT path FROM project_files WHERE project_id=?", (project_id,)
+        ).fetchall()}
+        new_count = len([item for item in normalized if item["path"] not in existing_paths])
+        if current_count + new_count > MAX_FILES_PER_PROJECT:
+            raise HTTPException(status_code=413, detail="Project file count limit reached.")
+        timestamp = now_ts()
+        for item in normalized:
+            conn.execute(
+                """INSERT INTO project_files(project_id,path,content,content_type,size_bytes,updated_at)
+                   VALUES(?,?,?,?,?,?) ON CONFLICT(project_id,path) DO UPDATE SET
+                   content=excluded.content,content_type=excluded.content_type,
+                   size_bytes=excluded.size_bytes,updated_at=excluded.updated_at""",
+                (project_id, item["path"], item["content"], item["content_type"],
+                 item["size_bytes"], timestamp),
+            )
+        conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (timestamp, project_id))
+        version = create_version(conn, project_id, payload.message)
+        result = {"applied": True, "batch_id": payload.batch_id,
+                  "file_count": len(normalized), "version": version}
+        conn.execute(
+            "INSERT INTO workspace_batches(project_id,batch_id,request_hash,response_json,created_at) VALUES(?,?,?,?,?)",
+            (project_id, payload.batch_id, request_hash,
+             json.dumps(result, ensure_ascii=False, separators=(",", ":")), timestamp),
+        )
+        return result
