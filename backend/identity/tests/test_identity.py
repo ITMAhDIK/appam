@@ -16,6 +16,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("IDENTITY_DATABASE_PATH", str(db_path))
     monkeypatch.setenv("IDENTITY_JWT_SECRET", "test-secret-with-at-least-32-characters-long")
     import app as identity
+    identity.IDENTITY_DATABASE_URL = ""
     identity.DATABASE_PATH = str(db_path)
     identity.APP_ENV = "test"
     identity.JWT_SECRET = "test-secret-with-at-least-32-characters-long"
