@@ -4,21 +4,21 @@ This is a separate microservice from `android-build`. The Build Service produces
 
 ## Local Docker
 
-A production Runtime requires a Linux KVM node. For local development on Windows/macOS or Linux without `/dev/kvm`, use the explicit software-emulation Compose profile below. Software mode still boots the Android Emulator and runs the APK, but is slower and is rejected whenever `APP_ENV=production`.
+A production Runtime requires a Linux KVM node. For local development on an x86_64 Windows/Linux host using Docker Desktop/WSL2 or Docker Engine without `/dev/kvm`, use the explicit software-emulation Compose profile below. Software mode still boots the Android Emulator and runs the APK, but is very slow and is rejected whenever `APP_ENV=production`.
 
 ```bash
 docker compose -f backend/compose.yaml --profile android-runtime-software up -d --build android-runtime-software gateway
 curl http://localhost:8080/api/runtime/v1/runtime/capabilities
 ```
 
-Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. The `android-runtime-software` profile explicitly enables TCG software acceleration for local development. On a Linux machine with KVM, use `--profile android-runtime` and `android-runtime` instead. Do not enable software acceleration in production.
+Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. The `android-runtime-software` profile explicitly enables TCG software acceleration for local development. On a Linux x86_64 machine with KVM, use `--profile android-runtime` and `android-runtime` instead. Do not enable software acceleration in production. This changes only the Emulator acceleration requirement: the independent Android Build Service still needs its configured worker executor (Kubernetes in the current Build Service deployment) to produce a new APK. Runtime accepts only a successful, owner-scoped Build artifact and never builds APKs itself.
 
 ## Kubernetes node preparation
 
 1. Provision a Linux worker with Intel VT-x or AMD-V exposed to the host and the KVM kernel module loaded.
 2. Confirm `/dev/kvm` exists and is readable/writable by the container runtime.
 3. Run `scripts/prepare_android_kvm_node.sh <node-name>` against the intended cluster. It verifies `/dev/kvm` from a privileged probe scheduled on that exact worker, then applies the `appam.io/kvm=true` label and `appam.io/kvm=true:NoSchedule` taint.
-4. Build and publish `ghcr.io/itmahdik/appam-android-runtime:<tag>`, create the `appam-runtime-secrets` Secret with key `identity-jwt-secret` containing the exact Identity JWT secret, then review and apply `kubernetes/deployment.yaml`.
+4. Use the protected `Deploy Android Runtime to Production` workflow after configuring the `production` Environment secrets below. The workflow builds the immutable image, creates the `appam-runtime-secrets` and `appam-ghcr-pull` Secrets, and applies `kubernetes/deployment.yaml`.
 5. Configure Gateway's `ANDROID_RUNTIME_URL` as `http://android-runtime.appam-runtime.svc.cluster.local:8008`. Runtime's `BUILD_URL` is already set to `http://android-build.appam-builds.svc.cluster.local:8005`, matching the separate Build Service namespace.
 
 The Deployment intentionally uses one replica and a ReadWriteOnce data claim because active emulator process handles are owned by that Runtime Service instance. Do not scale it horizontally until session scheduling and shared state are moved to a dedicated runtime coordinator. The privileged KVM mount is limited to this service and should only be used on a dedicated, trusted node pool.
@@ -49,4 +49,4 @@ Every session gets a distinct AVD, emulator port, APK installation and ADB seria
 
 ## Validation
 
-`tests/test_runtime.py` covers the capability fail-closed contract, authentication, session ownership, normalized touch bounds and rejection without KVM. The repository CI builds the Android Build API, Runtime and Gateway images, starts the Runtime with the host KVM device, and uses a real Kotlin APK plus a CI-owned Build Service record to verify owner-scoped artifact download, SHA-256 integrity, Emulator boot, install, Activity launch, JPEG streaming through Gateway, tap, swipe and teardown. The Kubernetes manifest is prepared but has not been applied; publish the Runtime image and prepare a KVM-capable node before applying it.
+`tests/test_runtime.py` covers the capability fail-closed contract, explicit development TCG opt-in, Production KVM-only policy, WebSocket authentication, session ownership, artifact SHA-256 validation, normalized touch bounds and rejection when acceleration is unavailable. The repository CI builds the Android Build API, Runtime and Gateway images, starts the Runtime with the host KVM device, and uses a real Kotlin APK plus a CI-owned Build Service record to verify owner-scoped artifact download, SHA-256 integrity, Emulator boot, install, Activity launch, JPEG streaming through Gateway, tap, swipe and teardown. The Kubernetes manifest is prepared but has not been applied; publish the Runtime image and prepare a KVM-capable node before applying it.
