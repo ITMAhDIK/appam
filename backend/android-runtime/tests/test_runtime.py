@@ -35,6 +35,7 @@ def test_runtime_capabilities_never_claim_kvm_when_device_is_missing(monkeypatch
     assert result["apk_execution"] is False
     assert result["screen_stream"] is False
     assert result["touch_input"] is False
+    assert result["boot_timeout_seconds"] == runtime.BOOT_TIMEOUT_SECONDS
 
 
 def test_runtime_session_endpoints_require_identity_token(tmp_path, monkeypatch):
