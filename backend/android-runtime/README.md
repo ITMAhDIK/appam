@@ -19,9 +19,24 @@ Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. The `android-runt
 2. Confirm `/dev/kvm` exists and is readable/writable by the container runtime.
 3. Label only that worker: `kubectl label node <node-name> appam.io/kvm=true`. Add the matching `appam.io/kvm:NoSchedule` taint if dedicated placement is required.
 4. Build and publish `ghcr.io/itmahdik/appam-android-runtime:<tag>`, create the `appam-runtime-secrets` Secret with key `identity-jwt-secret` containing the exact Identity JWT secret, then review and apply `kubernetes/deployment.yaml`.
-5. Configure Gateway's `ANDROID_RUNTIME_URL` as `http://android-runtime.appam-runtime.svc.cluster.local:8008`. Configure Runtime's `BUILD_URL` as `http://android-build.appam-builds.svc.cluster.local:8005` because Build Service runs in the separate `appam-builds` namespace. Set Runtime's `BUILD_URL` to the Build API's Kubernetes DNS name; for example, use `http://android-build.<build-namespace>.svc.cluster.local:8005` when Build Service is in a different namespace.
+5. Configure Gateway's `ANDROID_RUNTIME_URL` as `http://android-runtime.appam-runtime.svc.cluster.local:8008`. Runtime's `BUILD_URL` is already set to `http://android-build.appam-builds.svc.cluster.local:8005`, matching the separate Build Service namespace.
 
 The Deployment intentionally uses one replica and a ReadWriteOnce data claim because active emulator process handles are owned by that Runtime Service instance. Do not scale it horizontally until session scheduling and shared state are moved to a dedicated runtime coordinator. The privileged KVM mount is limited to this service and should only be used on a dedicated, trusted node pool.
+
+## Production rollout
+
+The repository provides a protected manual workflow at `.github/workflows/deploy-android-runtime-production.yml`. It builds and publishes the immutable Runtime image, verifies a Ready node labelled `appam.io/kvm=true`, creates the Identity and GHCR pull secrets, deploys the Runtime Service, updates the existing Gateway Deployment to route to it, and checks that Production reports `kvm=true`.
+
+Before enabling the GitHub Actions `production` environment, add these environment secrets:
+
+- `KUBE_CONFIG_B64`: base64-encoded kubeconfig for the intended Production cluster, with permission to create/update the Runtime namespace, PVC, Service, Deployment and Secrets, and update the Gateway Deployment
+- `IDENTITY_JWT_SECRET`: the exact same signing secret used by the Production Identity service (at least 32 characters)
+- `GHCR_USERNAME`: GitHub account with package read access
+- `GHCR_READ_TOKEN`: a token with `read:packages` for nodes to pull the private Runtime image
+
+Configure required reviewers on the GitHub `production` environment. Verify a KVM node first by running `scripts/prepare_android_kvm_node.sh <node-name>` from a workstation with the target Production kubeconfig. The script schedules a privileged probe on that exact node, verifies that `/dev/kvm` is a readable/writable character device, and only then applies the node label and taint. The deployment workflow fails closed if no Ready KVM-labelled node or existing Build/Gateway Service is present.
+
+To deploy, run the manual `Deploy Android Runtime to Production` workflow and explicitly select `deploy-production`. This repository change does not contain your cluster kubeconfig or Production Identity/GHCR secrets, so no Production resource is changed merely by merging the workflow.
 
 ## API contract
 
