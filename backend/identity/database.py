@@ -16,9 +16,15 @@ class HybridRow(dict):
 
 
 def _postgres_row_factory(cursor):
+    # psycopg invokes the row factory for command statements (BEGIN, DDL,
+    # INSERT/UPDATE without RETURNING) where cursor.description is None.
+    if cursor.description is None:
+        return tuple
     columns = [column.name for column in cursor.description]
+
     def make_row(values):
         return HybridRow(zip(columns, values))
+
     return make_row
 
 
