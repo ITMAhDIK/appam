@@ -72,8 +72,8 @@ for token in (
 
 ci = read(".github/workflows/ci.yml")
 assert "cancel-in-progress: true" in ci
-assert "push:\\n    branches: [main]" in ci
-assert "pull_request:\\n    branches: [main]" in ci
+assert "push:\n    branches: [main]" in ci
+assert "pull_request:\n    branches: [main]" in ci
 
 pages = read(".github/workflows/pages.yml")
 assert "branches: [main]" in pages
