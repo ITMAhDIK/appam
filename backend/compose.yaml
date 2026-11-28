@@ -12,7 +12,15 @@ services:
   identity:
     build: ./identity
     ports: ["8001:8001"]
-    environment: { PORT: "8001" }
+    environment:
+      PORT: "8001"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_DATABASE_PATH: /data/identity.sqlite3
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      IDENTITY_ACCESS_TTL_SECONDS: "900"
+      IDENTITY_REFRESH_TTL_SECONDS: "2592000"
+    volumes:
+      - identity_data:/data
   orchestrator:
     build: ./orchestrator
     ports: ["8002:8002"]
@@ -29,3 +37,6 @@ services:
     build: ./android-build
     ports: ["8005:8005"]
     environment: { PORT: "8005" }
+
+volumes:
+  identity_data:
