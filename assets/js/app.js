@@ -101,7 +101,7 @@
   function resumePendingAction() {
     if (requestedReturn) {
       try {
-        const target = new URL(requestedReturn, location.origin);
+        const target = new URL(requestedReturn, location.href);
         const allowedReturn = target.pathname.endsWith("/studio.html") ||
           target.pathname.endsWith("/billing.html") ||
           target.pathname.endsWith("/admin.html");
