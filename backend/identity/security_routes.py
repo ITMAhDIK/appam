@@ -100,6 +100,7 @@ def request_reset(payload: ResetRequest):
             "INSERT INTO password_reset_challenges(id,user_id,code_hash,expires_at,created_at) VALUES(?,?,?,?,?)",
             (challenge_id, user["id"], code_hash(challenge_id, code), now + TTL, now),
         )
+        conn.commit()
     finally:
         conn.close()
 
