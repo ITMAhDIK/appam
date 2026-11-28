@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     db_path = tmp_path / "identity-test.sqlite3"
+    monkeypatch.delenv("IDENTITY_DATABASE_URL", raising=False)
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("IDENTITY_DATABASE_PATH", str(db_path))
     monkeypatch.setenv("IDENTITY_JWT_SECRET", "test-secret-with-at-least-32-characters-long")
