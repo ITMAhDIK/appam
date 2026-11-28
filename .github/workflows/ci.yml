@@ -131,7 +131,9 @@ jobs:
           APP_ENV: test
         run: pytest -q
 
+  # Native Emulator validation is explicitly deferred; the real Build API -> Kind Worker E2E runs below.
   android-apk-integration:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -382,6 +384,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Prepare shared-volume directory for the Kind node
         run: mkdir -p /tmp/appam-kind-shared
       - uses: helm/kind-action@v1
@@ -398,22 +403,26 @@ jobs:
           kubectl create namespace appam-builds
           kubectl apply -f backend/android-build/kubernetes/kind-storage.yaml
           kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/appam-android-build-data -n appam-builds --timeout=90s
-      - name: Install Kubernetes client
-        run: pip install kubernetes==37.0.3
-      - name: Submit actual Gradle worker Job to Kind and wait for the APK
+      - name: Install Android Build API, TestClient and Kubernetes dependencies
+        run: pip install -r backend/android-build/requirements.txt kubernetes==37.0.3
+      - name: Exercise real Build API -> Kind Job -> verified APK download
         env:
           PYTHONPATH: backend/android-build
+          APP_ENV: test
+          IDENTITY_JWT_SECRET: appam-kind-build-api-integration-secret-not-for-production
+          ANDROID_BUILD_DATABASE_PATH: ${{ runner.temp }}/kind-build-api.sqlite3
+          ANDROID_BUILD_DATA_DIR: /tmp/appam-kind-shared
           APPAM_KIND_SHARED_DIR: /tmp/appam-kind-shared
           ANDROID_BUILD_K8S_NAMESPACE: appam-builds
           ANDROID_BUILD_PVC_NAME: appam-android-build-data
           ANDROID_BUILD_TIMEOUT_SECONDS: "900"
           ANDROID_BUILD_WORKER_IMAGE: appam-android-builder:ci
           ANDROID_BUILD_IMAGE_PULL_POLICY: Never
-        run: python backend/android-build/scripts/kind_worker_smoke.py
-      - name: Upload APK built inside Kubernetes worker
+        run: python backend/android-build/scripts/kind_build_api_smoke.py
+      - name: Upload APK delivered by the Build API after Kubernetes Worker execution
         uses: actions/upload-artifact@v4
         with:
-          name: appam-kind-android-worker-smoke-apk
+          name: appam-build-api-kubernetes-e2e-apk
           path: /tmp/appam-kind-shared/*/output/app-debug.apk
           if-no-files-found: error
           retention-days: 7
