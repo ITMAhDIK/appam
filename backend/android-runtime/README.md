@@ -13,6 +13,18 @@ curl http://localhost:8080/api/runtime/v1/runtime/capabilities
 
 Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. The `android-runtime-software` profile explicitly enables TCG software acceleration for local development. On a Linux x86_64 machine with KVM, use `--profile android-runtime` and `android-runtime` instead. Do not enable software acceleration in production. This changes only the Emulator acceleration requirement: the independent Android Build Service still needs its configured worker executor (Kubernetes in the current Build Service deployment) to produce a new APK. Runtime accepts only a successful, owner-scoped Build artifact and never builds APKs itself.
 
+## GitHub Actions queue recovery
+
+The CI workflow now uses one concurrency group per feature branch, keeps only the newest PR run, and no longer starts a separate Pages deployment from feature branches. Runs queued before that change are not automatically rewritten with the new concurrency settings.
+
+To clear those stale queued runs without cancelling the current PR validation or touching main, run this from PowerShell with GitHub CLI authenticated for Actions write access:
+
+\`\`\`powershell
+./scripts/cancel_stale_appam_ci_runs.ps1 -KeepHeadSha 988d5bd5545b859ba0bbcec8982cd04542fcb1a0
+\`\`\`
+
+The script keeps the Appam CI run for the specified commit, cancels older queued CI runs and any obsolete feature-branch Pages run, and does not change completed runs or repository content. Replace the SHA with the current PR head if it has advanced.
+
 ## Kubernetes node preparation
 
 1. Provision a Linux worker with Intel VT-x or AMD-V exposed to the host and the KVM kernel module loaded.
