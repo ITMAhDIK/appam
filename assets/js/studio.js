@@ -8,6 +8,7 @@
  const token=(window.AppamAuth&&window.AppamAuth.getAccessToken())||sessionStorage.getItem("appam.accessToken")||"";
  let previewSession=null,streamController=null,selectedDevice="phone";
  let chatSubmitting=false;
+ let conversationId=params.get("conversation_id")||"";
  $("#projectTitle").textContent=name;$("#treeProjectName").textContent=name.toLowerCase().replace(/\s+/g,"-");$("#chatProjectName").textContent=name;
  $("#previewFrame").srcdoc=emptyDocument("برای اتصال پیش‌نمایش زنده، Studio را با project_id باز کن و ابتدا با حساب خودت وارد شو تا نشست امن مرورگر به‌صورت خودکار استفاده شود.");
  const toast=m=>{const el=$("#studioToast");el.textContent=m;el.classList.add("show");clearTimeout(window.__st);window.__st=setTimeout(()=>el.classList.remove("show"),3200);};
@@ -112,6 +113,41 @@
   catch(e){setPreviewStatus("اتصال ناموفق",false);$("#previewFrame").srcdoc=emptyDocument("اتصال به Preview Engine ناموفق بود: "+e.message);logs("Preview Engine: "+e.message,"log-warn");toast("اتصال پیش‌نمایش ناموفق بود: "+e.message);}
  }
  if(idea){const p=document.createElement("p"),box=document.createElement("div"),avatar=document.createElement("span"),inner=document.createElement("div"),small=document.createElement("small");p.textContent="شرح اولیه: "+idea;box.className="message assistant";avatar.className="message-avatar";avatar.textContent="✦";small.textContent="خلاصه درخواست";inner.append(small,p);box.append(avatar,inner);$("#chatMessages").append(box);}
+ async function createConversation(){
+  const result=await serviceApi("orchestrator","v1/projects/"+encodeURIComponent(projectId)+"/conversations",{
+   method:"POST",body:JSON.stringify({title:"گفتگوی جدید"})
+  });
+  const conversation=result&&result.conversation;
+  if(!conversation||!conversation.id)throw new Error("سرویس گفتگو شناسه معتبر برنگرداند.");
+  conversationId=conversation.id;
+  const url=new URL(location.href);url.searchParams.set("conversation_id",conversationId);
+  history.replaceState(null,"",url.pathname+url.search+url.hash);
+  return conversation;
+ }
+ async function loadConversationHistory(){
+  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession())return;
+  const endpoint="v1/projects/"+encodeURIComponent(projectId)+"/conversations";
+  const result=await serviceApi("orchestrator",endpoint);
+  const conversations=Array.isArray(result&&result.items)?result.items:[];
+  let active=conversations.find(item=>item.id===conversationId);
+  if(!active&&conversations.length)active=conversations[0];
+  if(!active)active=await createConversation();
+  conversationId=active.id;
+  const url=new URL(location.href);url.searchParams.set("conversation_id",conversationId);
+  history.replaceState(null,"",url.pathname+url.search+url.hash);
+  const historyResult=await serviceApi("orchestrator",endpoint+"/"+encodeURIComponent(conversationId)+"/messages");
+  const items=Array.isArray(historyResult&&historyResult.items)?historyResult.items:[];
+  $("#chatMessages").replaceChildren();
+  if(!items.length){
+   appendMessage("دستیار Appam","گفتگوی شما ذخیره می‌شود و بعداً می‌توانی از همین‌جا ادامه بدهی. چه تغییری می‌خواهی؟","assistant");
+   return;
+  }
+  for(const item of items){
+   const who=item.role==="user"?"تو":(item.role==="assistant"?"دستیار Appam":"سیستم");
+   const content=item.status==="failed"&&item.role==="assistant"?"⚠ "+item.content:item.content;
+   appendMessage(who,content,item.role==="user"?"user":"assistant");
+  }
+ }
  async function loadWorkspaceFiles(){
   const tree=$(".file-tree");
   if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){
@@ -163,13 +199,16 @@
   logs("Studio AI request submitted to Orchestrator.","log-info");
   try{
    const result=await serviceApi("orchestrator","v1/projects/"+encodeURIComponent(projectId)+"/chat",{
-    method:"POST",body:JSON.stringify({message:value})
+    method:"POST",body:JSON.stringify({message:value,conversation_id:conversationId})
    });
    if(!result||result.applied!==true||!result.version||!result.version.id){
     throw new Error("Orchestrator did not confirm a saved Workspace version.");
    }
    selectedVersionId=result.version.id;
-   appendMessage("دستیار Appam","تغییرات توسط Developer تولید و QA تأیید شدند و در Workspace ذخیره شدند. تعداد فایل‌های همگام‌شده: "+result.files,"assistant");
+   if(result.conversation_id)conversationId=result.conversation_id;
+   appendMessage("دستیار Appam",result.assistant_message||("تغییرات ذخیره شدند. تعداد فایل‌های همگام‌شده: "+result.files),"assistant");
+   const historyUrl=new URL(location.href);historyUrl.searchParams.set("conversation_id",conversationId);
+   history.replaceState(null,"",historyUrl.pathname+historyUrl.search+historyUrl.hash);
    logs("AI edit saved · "+result.files+" files · "+(result.provider_model||"managed model"),"log-success");
    try{
     await loadWorkspaceFiles();
@@ -198,6 +237,9 @@
     ?"هنگام پردازش AI نسخه جدیدتری از پروژه ثبت شد؛ هیچ فایل قدیمی روی آن نوشته نشد. آخرین نسخه را بارگذاری کن و دوباره تلاش کن."
     :"ویرایش انجام نشد؛ Workspace بدون تغییر باقی ماند: "+error.message;
    appendMessage("دستیار Appam",message,"assistant");
+   if(conversationId){
+    try{await loadConversationHistory();}catch(historyError){logs("Conversation history refresh failed: "+historyError.message,"log-warn");}
+   }
    logs("Studio AI request failed: "+error.message,"log-warn");
    toast(conflict?"نسخه پروژه تغییر کرده است؛ دوباره تلاش کن.":"ویرایش AI ناموفق بود: "+error.message);
   }finally{
@@ -207,11 +249,37 @@
 
  function appendMessage(who,text,kind){const wrap=document.createElement("div"),inner=document.createElement("div"),small=document.createElement("small"),p=document.createElement("p");wrap.className="message "+kind;small.textContent=who;p.textContent=text;inner.append(small,p);if(kind==="assistant"){const a=document.createElement("span");a.className="message-avatar";a.textContent="✦";wrap.append(a);}wrap.append(inner);$("#chatMessages").append(wrap);$("#chatMessages").scrollTop=$("#chatMessages").scrollHeight;}
  document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{$("#chatInput").value=b.dataset.prompt;$("#chatInput").focus();}));
- document.querySelectorAll("[data-file]").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("[data-file]").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#selectedFile").textContent=b.dataset.file;toast("فایل "+b.dataset.file+" انتخاب شد.");}));
- loadWorkspaceFiles().catch(error=>{
-  logs("Workspace file list could not be loaded: "+error.message,"log-warn");
-  $(".file-tree").textContent="بارگذاری فایل‌های Workspace ناموفق بود؛ اتصال سرویس Projects را بررسی کن.";
+ async function bootstrapStudio(){
+  if(!window.AppamAuth||!window.AppamAuth.hasSession()){
+   $(".file-tree").textContent="برای مشاهده فایل‌ها و گفتگوهای ذخیره‌شده وارد حساب Appam شو.";
+   $("#chatMessages").replaceChildren();
+   appendMessage("دستیار Appam","برای استفاده از Studio وارد حساب شو. پیام‌ها و تغییرات پروژه پس از ورود در حساب تو ذخیره می‌شوند.","assistant");
+   setPreviewStatus("نیازمند ورود",false);
+   return;
+  }
+  try{
+   await window.AppamAuth.restoreSession();
+   await Promise.all([loadWorkspaceFiles(),loadConversationHistory()]);
+   const account=window.AppamAuth.getUser();
+   $(".user-avatar").textContent=account&&account.contact?account.contact.slice(0,1).toUpperCase():"م";
+   connectPreview();
+  }catch(error){
+   logs("Studio initialization failed: "+error.message,"log-warn");
+   toast("بارگذاری Studio ناموفق بود: "+error.message);
+   setPreviewStatus("اتصال ناموفق",false);
+  }
+ }
+ $(".user-avatar").addEventListener("click",async()=>{
+  if(!window.AppamAuth||!window.AppamAuth.hasSession()){
+   location.href="./index.html?auth=login&return="+encodeURIComponent(location.pathname+location.search);
+   return;
+  }
+  try{
+   await window.AppamAuth.logout();
+   location.href="./index.html";
+  }catch(error){toast("خروج کامل نشد: "+error.message);}
  });
+ bootstrapStudio();
  $("#buildBtn").addEventListener("click",()=>startAndroidBuild());
  $("#saveBtn").addEventListener("click",async()=>{
   if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){toast("برای ثبت نسخه باید وارد حساب شوی.");return;}
@@ -230,7 +298,16 @@
  });
  $("#refreshPreview").addEventListener("click",async()=>{if(!previewSession){toast("ابتدا پروژه را به Preview Engine متصل کن.");return;}try{const r=await api("/v1/previews/"+previewSession.id+"/refresh",{method:"POST"}),result=await r.json();previewSession=result.session;if(result.changed)logs("Preview synchronized to latest workspace revision.","log-success");await loadPreviewDocument();toast(result.changed?"پیش‌نمایش به‌روز شد.":"پیش‌نمایش از آخرین نسخه استفاده می‌کند.");}catch(e){toast("به‌روزرسانی پیش‌نمایش ناموفق بود: "+e.message);}});
  $("#clearLogs").addEventListener("click",()=>{$("#terminalContent").replaceChildren();logs("Console cleared.");});
- $("#newChat").addEventListener("click",()=>{$("#chatMessages").replaceChildren();appendMessage("دستیار Appam","گفتگوی جدید آماده است. چه تغییری در پروژه می‌خواهی؟","assistant");});
+ $("#newChat").addEventListener("click",async()=>{
+  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){toast("برای ساخت گفتگوی ذخیره‌شونده ابتدا وارد حساب شو.");return;}
+  const button=$("#newChat");button.disabled=true;
+  try{
+   await createConversation();
+   $("#chatMessages").replaceChildren();
+   appendMessage("دستیار Appam","گفتگوی جدید ایجاد شد و پیام‌ها به‌صورت پایدار ذخیره می‌شوند. چه تغییری می‌خواهی؟","assistant");
+  }catch(error){toast("ساخت گفتگوی جدید ناموفق بود: "+error.message);}
+  finally{button.disabled=false;}
+ });
  document.querySelectorAll(".device").forEach(b=>b.addEventListener("click",async()=>{selectedDevice=b.dataset.device||"phone";document.querySelectorAll(".device").forEach(x=>x.classList.toggle("active",x===b));document.querySelector(".android-phone").classList.toggle("tablet-preview",selectedDevice==="tablet");if(previewSession){try{await loadPreviewDocument();}catch(e){logs("Device preview failed: "+e.message,"log-warn");}}}));
- connectPreview();window.addEventListener("beforeunload",()=>{if(streamController)streamController.abort();});
+ window.addEventListener("beforeunload",()=>{if(streamController)streamController.abort();});
 })();
