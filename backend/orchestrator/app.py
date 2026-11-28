@@ -1,6 +1,6 @@
 """Appam Orchestrator: approval-gated agent execution into Project & Workspace."""
 from __future__ import annotations
-import json, os, sqlite3, time, uuid
+import json, os, re, sqlite3, time, uuid
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import AsyncGenerator, Generator
@@ -14,6 +14,42 @@ DATABASE_PATH = os.getenv("ORCHESTRATOR_DATABASE_PATH", "/data/orchestrator.sqli
 PROJECTS_URL = os.getenv("PROJECTS_URL", "http://projects:8003").rstrip("/")
 ADMIN_URL = os.getenv("ADMIN_URL", "http://admin:8007").rstrip("/")
 ADMIN_INTERNAL_TOKEN = os.getenv("ADMIN_INTERNAL_TOKEN", "").strip()
+STUDIO_MAX_CONTEXT_BYTES = int(os.getenv("STUDIO_MAX_CONTEXT_BYTES", "262144"))
+if not 65536 <= STUDIO_MAX_CONTEXT_BYTES <= 2097152:
+    raise RuntimeError("STUDIO_MAX_CONTEXT_BYTES must be between 64 KiB and 2 MiB.")
+
+_SECRET_ASSIGNMENT = re.compile(
+    r"""(?im)\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd|secret[_-]?access[_-]?key|private[_-]?key)\b\s*[:=]\s*["']([^"']{12,})["']"""
+)
+_KNOWN_SECRET_TOKEN = re.compile(
+    r"(?i)\b(?:sk-[a-z0-9]{20,}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|xox[baprs]-[a-z0-9-]{20,}|AKIA[A-Z0-9]{16})\b"
+)
+
+
+def workspace_file_contains_secret(path: str, content: str) -> bool:
+    """Fail closed instead of sending likely credentials to an external model provider."""
+    name = path.rsplit("/", 1)[-1].lower()
+    protected_names = {
+        ".env", ".env.local", ".env.production", ".env.development",
+        "credentials.json", "secrets.json", "id_rsa", "id_ed25519",
+    }
+    protected_suffixes = (".jks", ".keystore", ".p12", ".pfx", ".pem")
+    if name in protected_names or (name.startswith(".env.") and name not in {".env.example", ".env.sample"}):
+        return True
+    if name.endswith(protected_suffixes):
+        return True
+    if re.search(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", content):
+        return True
+    if _KNOWN_SECRET_TOKEN.search(content):
+        return True
+    for match in _SECRET_ASSIGNMENT.finditer(content):
+        value = match.group(1).strip().lower()
+        if value.startswith(("your_", "your-", "example", "replace", "change", "placeholder", "dummy", "<")):
+            continue
+        return True
+    return False
+
+
 JWT_SECRET = os.getenv("IDENTITY_JWT_SECRET", "")
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 if APP_ENV == "production" and (
@@ -211,8 +247,19 @@ async def studio_chat(project_id: str, payload: StudioChatRequest,
     for path, item in snapshot.items():
         if not isinstance(item, dict) or not isinstance(item.get("content"), str):
             raise HTTPException(502, "The current workspace contains an unreadable source file.")
+        if workspace_file_contains_secret(path, item["content"]):
+            raise HTTPException(
+                422,
+                "Workspace contains a likely credential or private-key file. Move secrets to server-side environment configuration before using Studio AI.",
+            )
         context_files.append({"path": path, "content": item["content"],
                               "content_type": item.get("content_type", "text/plain")})
+    context_bytes = len(json.dumps(context_files, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if context_bytes > STUDIO_MAX_CONTEXT_BYTES:
+        raise HTTPException(
+            413,
+            "Workspace source exceeds the Studio AI context limit. Reduce the project context and retry.",
+        )
     instruction = ("Modify the existing Android project, preserving unrelated behavior. "
         "Return the COMPLETE updated file manifest, not snippets or a patch. Use existing files as source of truth.\n\n"
         f"Project: {project.get('name', 'Appam project')}\n"
@@ -239,18 +286,24 @@ async def studio_chat(project_id: str, payload: StudioChatRequest,
     try:
         response = await projects.put(f"/v1/projects/{project_id}/workspace/batch",
             headers={"Authorization": authorization or ""},
-            json={"batch_id": batch_id, "message": "Studio AI: " + payload.message[:160], "files": files})
+            json={"batch_id": batch_id, "message": "Studio AI: " + payload.message[:160],
+                  "expected_version_id": version_id, "files": files})
     except httpx.HTTPError as exc:
         raise HTTPException(503, "Workspace service is unavailable; retry the AI edit.") from exc
     if response.status_code == 401:
         raise HTTPException(401, "Workspace service rejected authentication.")
     if response.status_code == 404:
         raise HTTPException(404, "Project not found.")
+    if response.status_code == 409:
+        raise HTTPException(409, "Workspace changed while AI was working; no stale files were saved. Reload the latest version and retry.")
+    if response.status_code in (413, 422):
+        raise HTTPException(response.status_code, "Workspace service rejected the generated files because a configured workspace limit or validation rule was exceeded.")
     if response.status_code >= 500:
         raise HTTPException(503, "Workspace service failed to save AI changes.")
     if response.status_code not in (200, 201):
         raise HTTPException(502, "Workspace service rejected the AI file batch.")
-    return {"project_id": project_id, "version": response.json().get("version"),
+    return {"project_id": project_id, "applied": True,
+        "version": response.json().get("version"),
         "files": len(files), "provider_model": pipeline.get("provider_model"),
         "agent_results": pipeline.get("agent_results", {}),
         "message": "AI changes generated, QA-approved and saved to the workspace."}
