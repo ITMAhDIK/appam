@@ -20,10 +20,10 @@ The CI workflow now uses one concurrency group per feature branch, keeps only th
 To clear those stale queued runs without cancelling the current PR validation or touching main, run this from PowerShell with GitHub CLI authenticated for Actions write access:
 
 \`\`\`powershell
-./scripts/cancel_stale_appam_ci_runs.ps1 -KeepHeadSha 988d5bd5545b859ba0bbcec8982cd04542fcb1a0
+./scripts/cancel_stale_appam_ci_runs.ps1
 \`\`\`
 
-The script keeps the Appam CI run for the specified commit, cancels older queued CI runs and any obsolete feature-branch Pages run, and does not change completed runs or repository content. Replace the SHA with the current PR head if it has advanced.
+The script keeps the Appam CI run for the specified commit, cancels older queued CI runs and any obsolete feature-branch Pages run, and does not change completed runs or repository content. The script reads the current head SHA from PR #1 automatically.
 
 ## Kubernetes node preparation
 
