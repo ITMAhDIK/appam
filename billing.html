@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090d18">
+<title>اشتراک و کیف پول · Appam</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./assets/css/app.css"><link rel="stylesheet" href="./assets/css/billing.css">
+</head>
+<body class="billing-body">
+<header class="billing-topbar wrap">
+<a class="brand" href="./index.html"><span class="brand-mark">A</span><span>appam</span></a>
+<div class="billing-heading"><b>اشتراک و کیف پول</b><small>مدیریت پرداخت‌های حساب Appam</small></div>
+<a class="btn btn-outline" href="./index.html">بازگشت به Appam</a>
+</header>
+<main class="wrap billing-main">
+<section id="authGate" class="billing-panel auth-gate" hidden>
+<div class="billing-icon">♙</div>
+<h1>برای مشاهده حساب وارد شو</h1>
+<p>اطلاعات اشتراک و کیف پول فقط پس از احراز هویت از سرویس Billing دریافت می‌شود. توکن معتبر Identity باید در مرورگر با کلید <code>appam.accessToken</code> ذخیره شده باشد.</p>
+<p class="muted-note">فرم ورود فعلی صفحهٔ اصلی هنوز نمایشی است و در این نسخه توکن واقعی ایجاد نمی‌کند؛ تا اتصال رابط Identity، این صفحه برای حساب‌هایی که نشست معتبر دارند فعال می‌شود.</p>
+<a class="btn btn-primary" href="./index.html">بازگشت به صفحه اصلی</a>
+</section>
+<section id="billingApp" hidden>
+<div class="billing-intro">
+<div><div class="eyebrow">حساب کاربری</div><h1>اشتراک و کیف پول تو</h1><p>پرداخت ریالی، تمدید اشتراک و مشاهده گردش کیف پول</p></div>
+<button class="btn btn-outline" id="refreshBilling">↻ تازه‌سازی اطلاعات</button>
+</div>
+<div id="billingNotice" class="billing-notice" role="status" hidden></div>
+<div class="account-grid">
+<article class="account-card wallet-card">
+<div class="account-label"><span>موجودی کیف پول</span><span class="account-symbol">◈</span></div>
+<strong id="walletBalance">—</strong><small>تومان</small>
+<div class="account-foot">واحد حسابداری اصلی: ریال</div>
+</article>
+<article class="account-card subscription-card">
+<div class="account-label"><span>اشتراک فعال</span><span class="account-symbol">✦</span></div>
+<strong id="subscriptionName">بدون اشتراک فعال</strong>
+<small id="subscriptionExpiry">—</small>
+<div class="account-foot" id="subscriptionState">وضعیت حساب</div>
+</article>
+</div>
+<div class="billing-columns">
+<section class="billing-panel">
+<div class="panel-title"><div><span class="eyebrow">پلن‌ها</span><h2>خرید یا تمدید اشتراک</h2></div></div>
+<div id="planList" class="plan-list"><p class="loading-text">در حال دریافت پلن‌ها...</p></div>
+</section>
+<section class="billing-panel topup-panel">
+<div class="panel-title"><div><span class="eyebrow">شارژ حساب</span><h2>افزایش موجودی کیف پول</h2></div></div>
+<form id="topupForm" class="topup-form">
+<label for="topupAmount">مبلغ شارژ به تومان</label>
+<input id="topupAmount" type="number" inputmode="numeric" min="10000" max="50000000" step="1000" value="100000" required>
+<small>حداقل ۱۰٬۰۰۰ و حداکثر ۵۰٬۰۰۰٬۰۰۰ تومان</small>
+<button class="btn btn-primary full" type="submit">پرداخت و شارژ کیف پول</button>
+</form>
+<div class="wallet-hint">موجودی فقط پس از تأیید پرداخت از سمت درگاه به کیف پول اضافه می‌شود.</div>
+</section>
+</div>
+<section class="billing-panel ledger-panel">
+<div class="panel-title"><div><span class="eyebrow">گزارش حساب</span><h2>تراکنش‌های اخیر کیف پول</h2></div></div>
+<div id="walletLedger" class="ledger-list"><p class="loading-text">در حال دریافت تراکنش‌ها...</p></div>
+</section>
+</section>
+</main>
+<div id="billingToast" class="billing-toast" role="status"></div>
+<script src="./assets/js/billing.js"></script>
+</body>
+</html>

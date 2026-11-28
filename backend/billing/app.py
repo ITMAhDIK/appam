@@ -10,9 +10,11 @@ import uuid
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Generator, Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from providers import PaymentProviderError, ZarinpalProvider
@@ -25,6 +27,7 @@ CALLBACK_URL = os.getenv(
     "BILLING_CALLBACK_URL",
     "http://localhost:8080/api/billing/v1/payments/zarinpal/callback",
 )
+BILLING_RETURN_URL = os.getenv("BILLING_RETURN_URL", "").strip()
 ZARINPAL_MERCHANT_ID = os.getenv("BILLING_ZARINPAL_MERCHANT_ID", "").strip()
 ZARINPAL_SANDBOX = os.getenv("BILLING_ZARINPAL_SANDBOX", "true").lower() in ("1", "true", "yes")
 MIN_WALLET_TOPUP_RIAL = int(os.getenv("BILLING_MIN_TOPUP_RIAL", "100000"))
@@ -46,6 +49,8 @@ if not JWT_SECRET:
     JWT_SECRET = "local-development-only-change-this-secret-before-deploying"
 if APP_ENV == "production" and not CALLBACK_URL.startswith("https://"):
     raise RuntimeError("BILLING_CALLBACK_URL must use HTTPS in production.")
+if APP_ENV == "production" and BILLING_RETURN_URL and not BILLING_RETURN_URL.startswith("https://"):
+    raise RuntimeError("BILLING_RETURN_URL must use HTTPS in production.")
 
 app = FastAPI(title="Appam Billing Service", version=SERVICE_VERSION)
 
@@ -222,6 +227,21 @@ class WalletTopupRequest(BaseModel):
             raise ValueError("Idempotency key contains unsupported characters.")
         return value
 
+
+
+def callback_redirect(result: str, order_id: str, provider_ref_id: str | None = None):
+    """Redirect only to a server-configured return URL; never accept a browser-supplied URL."""
+    if not BILLING_RETURN_URL:
+        return None
+    parsed = urlsplit(BILLING_RETURN_URL)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query.update({"payment": result, "order_id": order_id})
+    if provider_ref_id:
+        query["ref_id"] = str(provider_ref_id)
+    target = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment))
+    return RedirectResponse(url=target, status_code=303)
 
 def provider_dependency_error(provider: ZarinpalProvider) -> None:
     if not provider.is_configured:
@@ -504,11 +524,17 @@ async def zarinpal_callback(
     if not row:
         raise HTTPException(status_code=404, detail="Payment authority was not found.")
     if row["status"] == "paid":
+        redirect = callback_redirect("success", row["id"], row["provider_ref_id"])
+        if redirect:
+            return redirect
         return {"status": "paid", "order_id": row["id"], "provider_ref_id": row["provider_ref_id"],
                 "already_processed": True}
     if row["status"] != "pending":
         raise HTTPException(status_code=409, detail="Payment order is not pending.")
     if Status.upper() != "OK":
+        redirect = callback_redirect("failed", row["id"])
+        if redirect:
+            return redirect
         return {"status": "not_paid", "order_id": row["id"], "message": "Payment was not completed."}
     try:
         verification = await provider.verify_payment(
@@ -519,6 +545,9 @@ async def zarinpal_callback(
     if verification["code"] not in (100, 101):
         raise HTTPException(status_code=402, detail="Payment could not be verified.")
     paid, changed = settle_verified_order(row["id"], verification.get("ref_id"))
+    redirect = callback_redirect("success", paid["id"], paid["provider_ref_id"])
+    if redirect:
+        return redirect
     return {"status": paid["status"], "order_id": paid["id"],
             "provider_ref_id": paid["provider_ref_id"], "already_processed": not changed}
 

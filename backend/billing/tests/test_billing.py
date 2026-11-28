@@ -156,6 +156,17 @@ def test_callback_nok_does_not_grant_entitlement(client):
     assert provider.verified == []
 
 
+def test_callback_redirects_only_to_configured_server_return_url(client, monkeypatch):
+    c, _ = client
+    checkout(c)
+    monkeypatch.setattr(billing, "BILLING_RETURN_URL", "https://app.example.test/billing.html?from=checkout")
+    response = callback(c, "AUTHORITY-00000001")
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("https://app.example.test/billing.html?")
+    assert "payment=success" in response.headers["location"]
+    assert "order_id=" in response.headers["location"]
+
+
 def test_unknown_authority_and_owner_scoped_order_read(client):
     c, _ = client
     assert callback(c, "UNKNOWN-AUTHORITY-00000").status_code == 404

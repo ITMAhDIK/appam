@@ -25,7 +25,7 @@ class DocumentCheck(HTMLParser):
                 self.assets.append(value[2:])
 
 errors = []
-for page in ["index.html", "studio.html"]:
+for page in ["index.html", "studio.html", "billing.html"]:
     parser = DocumentCheck()
     parser.feed((ROOT / page).read_text(encoding="utf-8"))
     if not parser.rtl:

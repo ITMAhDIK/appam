@@ -13,7 +13,10 @@
   let authMode="login";
   $$("[data-auth]").forEach(b=>b.addEventListener("click",()=>{authMode=b.dataset.auth;$$("[data-auth]").forEach(x=>x.classList.toggle("active",x===b));$("#authTitle").textContent=authMode==="login"?"به Appam خوش آمدی":"حساب Appam بساز";$("#authSubmit").textContent=authMode==="login"?"ورود نمایشی":"ثبت‌نام نمایشی";}));
   $("#authSubmit").addEventListener("click",()=>{if(!$("#authIdentity").value.trim()||!$("#authPassword").value.trim()){toast("لطفاً اطلاعات ورود را کامل کن.");return;}close($("#authModal"));toast("این نسخه رابط نمایشی است؛ احراز هویت در فاز اتصال Backend فعال می‌شود.");});
-  $$(".price-card button").forEach(b=>b.addEventListener("click",()=>{toast("پلن "+b.dataset.plan+" انتخاب شد؛ درگاه پرداخت هنوز متصل نیست.");}));
+  $(".price-card button").forEach(b=>b.addEventListener("click",()=>{
+    if(b.dataset.plan==="free"){start();return;}
+    location.href="./billing.html?plan="+encodeURIComponent(b.dataset.plan);
+  }));
   let project={name:"",idea:"",model:""};
   $("#generatePlan").addEventListener("click",()=>{
     project={name:$("#projectName").value.trim()||"پروژه جدید",idea:$("#projectIdea").value.trim(),model:$("#modelSelect").value};
