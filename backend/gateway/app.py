@@ -180,9 +180,8 @@ async def proxy_websocket(websocket:WebSocket,service:str,path:str):
  query=websocket.url.query
  upstream_url=f"{upstream_base}/{path}"+(f"?{query}" if query else "")
  try:
-  protocols=[item.strip() for item in websocket.headers.get("sec-websocket-protocol","").split(",") if item.strip()]
-  async with websockets.connect(upstream_url,max_size=None,ping_interval=20,ping_timeout=20,subprotocols=protocols or None) as upstream:
-   await websocket.accept(subprotocol=upstream.subprotocol)
+  async with websockets.connect(upstream_url,max_size=None,ping_interval=20,ping_timeout=20) as upstream:
+   await websocket.accept()
    async def browser_to_service():
     while True:
      item=await websocket.receive()
