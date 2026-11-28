@@ -3,6 +3,7 @@
 ## Implemented API
 - `POST /v1/auth/signup`: create an account and issue a one-time email/mobile verification challenge.
 - `POST /v1/auth/verify`: verify a challenge and return access/refresh tokens.
+- `POST /v1/auth/verification/resend`: request a fresh signup code with a per-account cooldown.
 - `POST /v1/auth/password-reset/request`: request a reset code without revealing whether an account exists.
 - `POST /v1/auth/password-reset/confirm`: consume a one-time reset code, update the Argon2id password hash and revoke all refresh sessions.
 - `POST /v1/auth/login`: sign in verified active accounts.
