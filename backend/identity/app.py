@@ -212,6 +212,13 @@ class VerifyRequest(BaseModel):
     challenge_id: str
     code: str = Field(pattern=r"^\d{6}$")
 
+    @field_validator("code", mode="before")
+    @classmethod
+    def normalize_code(cls, value):
+        digits = "۰۱۲۳۴۵۶۷۸۹"
+        arabic = "٠١٢٣٤٥٦٧٨٩"
+        return str(value).translate(str.maketrans(digits + arabic, "01234567890123456789"))
+
 
 class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=30, max_length=512)
