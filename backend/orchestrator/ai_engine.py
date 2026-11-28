@@ -158,7 +158,11 @@ def _validate_product_plan(value: Any) -> dict[str, Any]:
     missing = [field for field in PRODUCT_PLAN_FIELDS if field not in value]
     if missing:
         raise AgentOutputError("Product Agent plan is incomplete; missing: " + ", ".join(missing))
-    for field in ("app_name", "summary", "problem", "solution"):
+    # Product names are labels, not prose: short names such as "خرج‌یار" are valid.
+    app_name = value["app_name"]
+    if not isinstance(app_name, str) or not 2 <= len(app_name.strip()) <= 80:
+        raise AgentOutputError("Product Agent field 'app_name' must be a non-empty, concise name (2-80 characters).")
+    for field in ("summary", "problem", "solution"):
         if not isinstance(value[field], str) or len(value[field].strip()) < 12:
             raise AgentOutputError(f"Product Agent field '{field}' must contain a meaningful description.")
     for field in ("target_users", "mvp_features", "user_stories", "acceptance_criteria", "assumptions", "open_questions"):
