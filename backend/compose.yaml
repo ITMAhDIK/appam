@@ -141,7 +141,6 @@ services:
       APP_ENV: ${APP_ENV:-development}
       IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
       PROJECTS_URL: http://projects:8003
-      BUILD_URL: http://android-build:8005
       ANDROID_BUILD_DATABASE_PATH: /data/android-builds.sqlite3
       ANDROID_BUILD_DATA_DIR: /data/builds
       ANDROID_BUILD_K8S_NAMESPACE: ${ANDROID_BUILD_K8S_NAMESPACE:-appam-builds}
@@ -163,6 +162,7 @@ services:
       PORT: "8008"
       APP_ENV: ${APP_ENV:-development}
       IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      BUILD_URL: http://android-build:8005
       ANDROID_RUNTIME_DATA_DIR: /data
       ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS: ${ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS:-2}
       ANDROID_RUNTIME_MAX_PER_USER: ${ANDROID_RUNTIME_MAX_PER_USER:-1}
