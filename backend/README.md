@@ -23,7 +23,9 @@ Android Build: http://localhost:8005/health
 
 Orchestrator forwards the user's signed Identity access token to Project & Workspace. It does not accept client-supplied owner IDs. Plans cannot mutate workspace files until explicit approval. A durable plan ID is also used as the workspace batch idempotency key, so retries after partial network failures do not create duplicate versions.
 
-The built-in agent adapter currently generates a deterministic Android Kotlin starter (Gradle settings, app module, manifest, MainActivity and README). It proves the approval and workspace integration path, but it is **not a managed LLM** and does not implement all selected agent roles yet. No provider API key is required from users; managed AI provider integration is a future server-side adapter. APK compilation is not performed by this service.
+**Managed AI:** Orchestrator now calls a server-configured OpenAI-compatible chat-completions provider. Set `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` in the backend environment; Compose passes them only to the Orchestrator. Users never submit provider credentials. Product, Architect, UI/UX, Developer, QA, Debugger and Release roles run sequentially when selected, passing prior outputs as context. The Developer Agent returns a validated file manifest, and QA rejection blocks proposal persistence. Missing credentials fail closed with HTTP 503; there is no silent deterministic fallback. Provider/model configuration and agent outputs are stored with each plan.
+
+The model integration generates source files but does not compile APKs, execute Android tests or provide live preview. Generated projects still require the separate Android Build phase and build verification.
 
 Project & Workspace and Orchestrator validate Identity-issued access JWTs using the shared `IDENTITY_JWT_SECRET`, issuer `appam-identity`, and access-token type. This HS256 shared-secret arrangement is transitional; use asymmetric signing/JWKS and revocation-aware identity checks before multi-service production deployment.
 
