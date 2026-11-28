@@ -7,6 +7,7 @@ from typing import AsyncGenerator, Generator
 import httpx, jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
+from ai_engine import AIConfigurationError, AIProviderError, AgentOutputError, run_agent_pipeline
 
 SERVICE_VERSION = "1.0.0"
 DATABASE_PATH = os.getenv("ORCHESTRATOR_DATABASE_PATH", "/data/orchestrator.sqlite3")
@@ -43,10 +44,16 @@ def init_db():
           project_name TEXT NOT NULL, idea TEXT NOT NULL, feedback TEXT NOT NULL DEFAULT '',
           selected_agents_json TEXT NOT NULL, files_json TEXT NOT NULL, state TEXT NOT NULL,
           revision INTEGER NOT NULL DEFAULT 1, result_json TEXT,
-          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+          agent_results_json TEXT NOT NULL DEFAULT '{}', provider_model TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_plans_owner_updated ON plans(owner_id, updated_at DESC);
         """)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(plans)").fetchall()}
+        if "agent_results_json" not in columns:
+            conn.execute("ALTER TABLE plans ADD COLUMN agent_results_json TEXT NOT NULL DEFAULT '{}'")
+        if "provider_model" not in columns:
+            conn.execute("ALTER TABLE plans ADD COLUMN provider_model TEXT NOT NULL DEFAULT ''")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -148,6 +155,7 @@ def plan_view(row):
       "files":[{"path":f["path"],"content_type":f["content_type"],
                 "size_bytes":len(f["content"].encode("utf-8"))} for f in files],
       "created_at":row["created_at"],"updated_at":row["updated_at"],
+      "agent_results":json.loads(row["agent_results_json"]),"provider_model":row["provider_model"],
       "result":json.loads(row["result_json"]) if row["result_json"] else None}
 
 def owned_plan(conn, plan_id, owner_id):
@@ -178,20 +186,30 @@ async def create_plan(payload:PlanRequest, authorization:str|None=Header(default
     unknown=sorted(set(payload.selected_agents)-AGENTS)
     if unknown: raise HTTPException(422,f"Unknown agents: {', '.join(unknown)}")
     project=await require_owned_project(projects,payload.project_id,authorization)
-    files=build_agent_files(project["name"],payload.idea)
+    try:
+        pipeline=await run_agent_pipeline(project_name=project["name"],idea=payload.idea,
+          selected_agents=payload.selected_agents,model_hint=payload.model)
+    except AIConfigurationError as exc:
+        raise HTTPException(503,str(exc)) from exc
+    except AIProviderError as exc:
+        raise HTTPException(503,str(exc)) from exc
+    except AgentOutputError as exc:
+        raise HTTPException(502,str(exc)) from exc
+    files=pipeline["files"]
     plan_id,timestamp=str(uuid.uuid4()),now_ts()
     with db() as conn:
         conn.execute("""INSERT INTO plans(id,owner_id,project_id,project_name,idea,
-          selected_agents_json,files_json,state,revision,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,'awaiting_approval',1,?,?)""",
+          selected_agents_json,files_json,state,revision,created_at,updated_at,agent_results_json,provider_model)
+          VALUES(?,?,?,?,?,?,?,'awaiting_approval',1,?,?,?,?)""",
           (plan_id,user["id"],payload.project_id,project["name"],payload.idea,
-           json.dumps(payload.selected_agents),json.dumps(files,ensure_ascii=False),timestamp,timestamp))
+           json.dumps(payload.selected_agents),json.dumps(files,ensure_ascii=False),timestamp,timestamp,
+           json.dumps(pipeline["agent_results"],ensure_ascii=False),pipeline["provider_model"]))
         row=conn.execute("SELECT * FROM plans WHERE id=?",(plan_id,)).fetchone()
         return {"plan":plan_view(row),"proposal":{
           "project_name":project["name"],
-          "summary":f"Prepare an Android Kotlin starter for: {payload.idea[:240]}",
-          "approval_required":True,"execution_engine":"built-in-template-agent",
-          "external_ai_provider_configured":False}}
+          "summary":str(pipeline["agent_results"].get("product", "AI-generated project proposal"))[:2000],
+          "approval_required":True,"execution_engine":pipeline["execution_engine"],
+          "external_ai_provider_configured":True}}
 
 @app.get("/v1/plans")
 async def list_plans(user:dict=Depends(current_user),limit:int=50,offset:int=0):
@@ -242,8 +260,21 @@ async def request_changes(plan_id:str,payload:ChangeRequest,user:dict=Depends(cu
         row=owned_plan(conn,plan_id,user["id"])
         if row["state"] not in ("awaiting_approval","revision_requested"):
             raise HTTPException(409,"Changes can only be requested before execution.")
-        files=build_agent_files(row["project_name"],row["idea"],payload.feedback)
-        conn.execute("""UPDATE plans SET feedback=?,files_json=?,state='awaiting_approval',
-          revision=revision+1,updated_at=? WHERE id=?""",
-          (payload.feedback,json.dumps(files,ensure_ascii=False),now_ts(),plan_id))
+        project_name,idea= row["project_name"],row["idea"]
+        selected=json.loads(row["selected_agents_json"])
+    try:
+        pipeline=await run_agent_pipeline(project_name=project_name,idea=idea,
+          selected_agents=selected,feedback=payload.feedback)
+    except AIConfigurationError as exc:
+        raise HTTPException(503,str(exc)) from exc
+    except AIProviderError as exc:
+        raise HTTPException(503,str(exc)) from exc
+    except AgentOutputError as exc:
+        raise HTTPException(502,str(exc)) from exc
+    with db() as conn:
+        conn.execute("""UPDATE plans SET feedback=?,files_json=?,agent_results_json=?,provider_model=?,
+          state='awaiting_approval',revision=revision+1,updated_at=? WHERE id=? AND owner_id=?""",
+          (payload.feedback,json.dumps(pipeline["files"],ensure_ascii=False),
+           json.dumps(pipeline["agent_results"],ensure_ascii=False),pipeline["provider_model"],
+           now_ts(),plan_id,user["id"]))
         return {"plan":plan_view(owned_plan(conn,plan_id,user["id"]))}
