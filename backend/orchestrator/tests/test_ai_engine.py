@@ -33,6 +33,9 @@ async def test_openai_compatible_adapter_sends_server_managed_credentials(monkey
     assert captured["url"] == "https://llm.example/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer server-secret"
     assert captured["payload"]["model"] == "test-model"
+    monkeypatch.setenv("AI_MODEL_PRODUCT", "fast-model")
+    _, routed = await ai_engine.call_model(system_prompt="system", user_prompt="user", agent_role="product")
+    assert routed == "fast-model"
 
 
 @pytest.mark.asyncio
@@ -49,7 +52,7 @@ async def test_agent_pipeline_runs_roles_in_order_and_passes_context(monkeypatch
     ])
     seen = []
 
-    async def fake_call_model(*, system_prompt, user_prompt, model_hint):
+    async def fake_call_model(*, system_prompt, user_prompt, model_hint, agent_role=None):
         seen.append((system_prompt, user_prompt))
         return next(outputs), "integration-test-model"
 
