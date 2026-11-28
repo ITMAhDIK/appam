@@ -201,7 +201,7 @@ async def create_plan(payload:PlanRequest, authorization:str|None=Header(default
         row=conn.execute("SELECT * FROM plans WHERE id=?",(plan_id,)).fetchone()
         return {"plan":plan_view(row),"proposal":{
           "project_name":project["name"],
-          "summary":str(pipeline["agent_results"].get("product", "AI-generated project proposal"))[:2000],
+          "summary":str(pipeline["agent_results"]["product"]["summary"])[:2000],
           "approval_required":True,"execution_engine":pipeline["execution_engine"],
           "external_ai_provider_configured":True}}
 
