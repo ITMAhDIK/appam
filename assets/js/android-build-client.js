@@ -141,13 +141,15 @@
     }
 
     async function start() {
-      ensureAuth();
-      const projectId = String(getProjectId() || "").trim();
-      if (!projectId) throw new Error("شناسه پروژه در آدرس Studio موجود نیست.");
-
-      onButton(true, "در حال بررسی سرویس ساخت…");
-      onDownloadHidden();
+      let buttonStarted = false;
       try {
+        ensureAuth();
+        const projectId = String(getProjectId() || "").trim();
+        if (!projectId) throw new Error("شناسه پروژه در آدرس Studio موجود نیست.");
+
+        onButton(true, "در حال بررسی سرویس ساخت…");
+        buttonStarted = true;
+        onDownloadHidden();
         if (isSourceDirty()) {
           onLog(
             "Unsaved source changes detected; creating an immutable Workspace version before building.",
@@ -179,7 +181,7 @@
           ? "آدرس API Gateway برای نسخه وب تنظیم نشده است؛ متغیر APPAM_API_BASE را بررسی کن."
           : error.message;
         onToast("ساخت APK انجام نشد: " + message);
-        onButton(false, "تلاش دوباره برای ساخت APK");
+        if (buttonStarted) onButton(false, "تلاش دوباره برای ساخت APK");
         throw error;
       }
     }
