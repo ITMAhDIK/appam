@@ -29,6 +29,7 @@ APP_ENV = os.getenv("APP_ENV", "development").lower()
 JWT_ALGORITHM = "HS256"
 JWT_SECRET = os.getenv("IDENTITY_JWT_SECRET", "")
 OTP_TTL_SECONDS = int(os.getenv("IDENTITY_OTP_TTL_SECONDS", "600"))
+OTP_PEPPER = os.getenv("IDENTITY_OTP_PEPPER") or JWT_SECRET or "local-development-only-change-this-secret-before-deploying"
 ACCESS_TTL_SECONDS = int(os.getenv("IDENTITY_ACCESS_TTL_SECONDS", "900"))
 REFRESH_TTL_SECONDS = int(os.getenv("IDENTITY_REFRESH_TTL_SECONDS", "2592000"))
 MAX_LOGIN_FAILURES = int(os.getenv("IDENTITY_MAX_LOGIN_FAILURES", "8"))
@@ -269,7 +270,7 @@ def signup(payload: SignupRequest):
         conn.execute("INSERT INTO user_roles(user_id,role_id) VALUES(?,?)", (user_id, role_id))
         code = f"{secrets.randbelow(1_000_000):06d}"
         challenge_id = str(uuid.uuid4())
-        code_digest = hashlib.sha256(f"{challenge_id}:{code}".encode()).hexdigest()
+        code_digest = hmac.new(OTP_PEPPER.encode(), f"{challenge_id}:{code}".encode(), hashlib.sha256).hexdigest()
         conn.execute(
             "INSERT INTO verification_challenges(id,user_id,code_hash,expires_at,created_at) VALUES(?,?,?,?,?)",
             (challenge_id, user_id, code_digest, timestamp + OTP_TTL_SECONDS, timestamp),
@@ -299,7 +300,7 @@ def verify_contact(payload: VerifyRequest):
             raise HTTPException(status_code=400, detail="Verification challenge is invalid or expired.")
         if challenge["attempts"] >= 5:
             raise HTTPException(status_code=429, detail="Too many verification attempts.")
-        expected = hashlib.sha256(f"{payload.challenge_id}:{payload.code}".encode()).hexdigest()
+        expected = hmac.new(OTP_PEPPER.encode(), f"{payload.challenge_id}:{payload.code}".encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, challenge["code_hash"]):
             conn.execute("UPDATE verification_challenges SET attempts=attempts+1 WHERE id=?",
                          (payload.challenge_id,))
