@@ -107,8 +107,8 @@ def test_creates_owner_scoped_preview_from_latest_workspace_version(client):
     view = response.json()["session"]
     assert view["project_version_id"] == "v1"
     assert view["screen_count"] == 2
-    assert view["preview_mode"] == "declarative-source-preview"
-    assert "not an Android emulator" in view["runtime_note"]
+    assert view["preview_mode"] == "design"
+    assert "Android Emulator runtime is not deployed" in view["runtime_note"]
     assert c.get(f"/v1/previews/{view['id']}", headers=token()).status_code == 200
     assert c.get(f"/v1/previews/{view['id']}", headers=token("stranger")).status_code == 404
 
@@ -327,4 +327,4 @@ def test_preview_session_exposes_machine_readable_design_only_capabilities(clien
         "screen_stream": False,
         "touch_input": False,
     }
-    assert "not deployed" in session["runtime_note"]
+    assert "not deployed" in session["runtime_note"].lower()
