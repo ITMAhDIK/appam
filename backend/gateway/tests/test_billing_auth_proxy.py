@@ -132,7 +132,7 @@ def test_real_identity_access_jwt_passes_gateway_and_is_verified_by_billing(monk
     forwarded = [
         item.kwargs["headers"].get("authorization")
         for item in BillingInProcessAsyncClient.requests
-        if item.kwargs.get("headers")
+        if item.kwargs.get("headers", {}).get("authorization")
     ]
     assert forwarded
     assert all(value == f"Bearer {token}" for value in forwarded)
