@@ -19,7 +19,7 @@ if not 65536 <= STUDIO_MAX_CONTEXT_BYTES <= 2097152:
     raise RuntimeError("STUDIO_MAX_CONTEXT_BYTES must be between 64 KiB and 2 MiB.")
 
 _SECRET_ASSIGNMENT = re.compile(
-    r"""(?im)\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd|secret[_-]?access[_-]?key|private[_-]?key)\b\s*[:=]\s*["']([^"']{12,})["']"""
+    r"""(?im)["']?\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd|secret|secret[_-]?access[_-]?key|private[_-]?key)\b["']?\s*[:=]\s*["']([^"']{12,})["']"""
 )
 _KNOWN_SECRET_TOKEN = re.compile(
     r"(?i)\b(?:sk-[a-z0-9]{20,}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|xox[baprs]-[a-z0-9-]{20,}|AKIA[A-Z0-9]{16})\b"
