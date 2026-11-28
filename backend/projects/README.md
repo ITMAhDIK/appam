@@ -29,8 +29,8 @@ In Docker Compose, the service is available at `http://localhost:8003`. Send an 
 - JWT signature, issuer, expiry and `type=access` are validated. The secret must match Identity's secret.
 - Workspace paths are relative POSIX paths. Absolute paths, traversal segments, empty segments, backslashes, control characters and excessive depth are rejected.
 - Defaults: 1 MiB per UTF-8 file, 10 MiB serialized snapshot, 500 files/project, 100 items/page.
-- Files and snapshots are stored transactionally in SQLite for local/single-instance development. File writes, deletes and restores produce immutable snapshots.
+- Files and snapshots are stored transactionally in SQLite WAL mode with FULL synchronous durability and a busy timeout for the single-instance deployment profile. File writes, deletes and restores produce immutable snapshots. Use `python backend/scripts/backup_sqlite.py --source /data/projects.sqlite3 --destination /backups/projects` for a consistent SQLite online backup; the command checks `PRAGMA integrity_check` before atomically publishing the backup.
 
 ## Production work still required
 
-This service is functional for local integration and automated tests, not production-scalable yet. Replace SQLite with PostgreSQL and migrations; store large source blobs in object storage; use asymmetric Identity signing/JWKS and revocation-aware identity checks; add audit events, quotas/retention and malware scanning; route through the API Gateway; and wire Studio's file tree/editor to these endpoints. No APK compilation is performed here.
+This service is functional for local integration and automated tests, not production-scalable yet. SQLite remains a single-node adapter, not a horizontally scalable production database. Replace it with PostgreSQL and versioned migrations; store large source blobs in object storage; use asymmetric Identity signing/JWKS and revocation-aware identity checks; add audit events, quotas/retention and malware scanning; route through the API Gateway; and wire Studio's file tree/editor to these endpoints. No APK compilation is performed here.
