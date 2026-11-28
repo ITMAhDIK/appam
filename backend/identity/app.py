@@ -214,8 +214,8 @@ def current_user(authorization: str | None = Header(default=None)) -> dict:
     token = authorization[7:].strip()
     try:
         claims = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM], issuer="appam-identity")
-        if claims.get("type") != "access":
-            raise jwt.InvalidTokenError("Wrong token type")
+        if claims.get("type") != "access" or not isinstance(claims.get("sub"), str):
+            raise jwt.InvalidTokenError("Wrong token type or subject")
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Access token expired.")
     except jwt.InvalidTokenError:
@@ -280,6 +280,7 @@ def signup(payload: SignupRequest):
 @app.post("/v1/auth/verify")
 def verify_contact(payload: VerifyRequest):
     with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         challenge = conn.execute(
             "SELECT * FROM verification_challenges WHERE id=?", (payload.challenge_id,)
         ).fetchone()
@@ -348,6 +349,8 @@ def login(payload: LoginRequest, request: Request):
 def refresh(payload: RefreshRequest):
     digest = hashlib.sha256(payload.refresh_token.encode()).hexdigest()
     with db() as conn:
+        # Serialize refresh-token consumption to prevent concurrent double rotation.
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM refresh_tokens WHERE token_hash=?", (digest,)).fetchone()
         if not row or row["revoked_at"] or row["expires_at"] < now_ts():
             raise HTTPException(status_code=401, detail="Refresh token is invalid or expired.")
@@ -403,11 +406,44 @@ def assign_role(user_id: str, payload: RoleRequest, _admin: dict = Depends(requi
 
 @app.delete("/v1/users/{user_id}/role/{role_name}")
 def remove_role(user_id: str, role_name: str, admin: dict = Depends(require_admin)):
+    if role_name not in ("user", "admin"):
+        raise HTTPException(status_code=422, detail="Unknown role.")
     if role_name == "admin" and user_id == admin["id"]:
         raise HTTPException(status_code=400, detail="You cannot remove your own administrator role.")
     with db() as conn:
+        if not conn.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="User not found.")
+        if role_name == "admin":
+            count = conn.execute(
+                "SELECT COUNT(*) AS n FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE r.name='admin'"
+            ).fetchone()["n"]
+            is_admin = conn.execute(
+                "SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.name='admin'",
+                (user_id,),
+            ).fetchone()
+            if is_admin and count <= 1:
+                raise HTTPException(status_code=409, detail="The last administrator role cannot be removed.")
         conn.execute(
             "DELETE FROM user_roles WHERE user_id=? AND role_id=(SELECT id FROM roles WHERE name=?)",
             (user_id, role_name),
         )
     return {"user_id":user_id,"role":role_name,"removed":True}
+
+
+class UserStatusRequest(BaseModel):
+    is_active: bool
+
+
+@app.patch("/v1/users/{user_id}/status")
+def set_user_status(user_id: str, payload: UserStatusRequest,
+                    admin: dict = Depends(require_admin)):
+    if user_id == admin["id"] and not payload.is_active:
+        raise HTTPException(status_code=400, detail="You cannot deactivate your own account.")
+    with db() as conn:
+        result = conn.execute(
+            "UPDATE users SET is_active=?,updated_at=? WHERE id=?",
+            (int(payload.is_active), now_ts(), user_id),
+        )
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="User not found.")
+        return {"user_id": user_id, "is_active": payload.is_active}
