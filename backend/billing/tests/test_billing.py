@@ -160,7 +160,11 @@ def test_callback_redirects_only_to_configured_server_return_url(client, monkeyp
     c, _ = client
     checkout(c)
     monkeypatch.setattr(billing, "BILLING_RETURN_URL", "https://app.example.test/billing.html?from=checkout")
-    response = callback(c, "AUTHORITY-00000001")
+    response = c.get(
+        "/v1/payments/zarinpal/callback",
+        params={"Authority": "AUTHORITY-00000001", "Status": "OK"},
+        follow_redirects=False,
+    )
     assert response.status_code == 303
     assert response.headers["location"].startswith("https://app.example.test/billing.html?")
     assert "payment=success" in response.headers["location"]
