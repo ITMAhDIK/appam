@@ -1,5 +1,6 @@
 import time
 import uuid
+from urllib.parse import quote
 
 import jwt
 import pytest
