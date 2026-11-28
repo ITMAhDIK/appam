@@ -287,7 +287,7 @@ def signup(payload: SignupRequest):
     try:
         deliver_otp(kind=kind, destination=contact, code=code, purpose="signup")
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Verification delivery is temporarily unavailable.") from exc
+        raise HTTPException(status_code=503, detail={"message":"Verification delivery is temporarily unavailable. Retry using the challenge ID.","challenge_id":challenge_id}) from exc
     return result
 
 
