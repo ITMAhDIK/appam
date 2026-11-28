@@ -21,12 +21,15 @@ from pathlib import Path
 from typing import Any
 
 import jwt
+import httpx
+from pydantic import BaseModel, Field, field_validator
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from PIL import Image
 
 SERVICE_VERSION = "1.0.0"
 PORT = int(os.getenv("PORT", "8008"))
+BUILD_URL = os.getenv("BUILD_URL", "http://android-build:8005").rstrip("/")
 DATA_ROOT = Path(os.getenv("ANDROID_RUNTIME_DATA_DIR", "/data"))
 DATABASE_PATH = os.getenv("ANDROID_RUNTIME_DATABASE_PATH", str(DATA_ROOT / "runtime.sqlite3"))
 JWT_SECRET = os.getenv("IDENTITY_JWT_SECRET", "")
@@ -173,6 +176,89 @@ def runtime_capabilities() -> dict:
         "message": detail,
     }
 
+
+
+class RuntimeSessionRequest(BaseModel):
+    project_id: str = Field(min_length=1, max_length=80)
+    build_id: str = Field(min_length=1, max_length=80)
+
+    @field_validator("project_id", "build_id")
+    @classmethod
+    def safe_identifiers(cls, value: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
+            raise ValueError("Project and build identifiers contain unsupported characters.")
+        return value
+
+
+async def fetch_verified_build_artifact(
+    project_id: str, build_id: str, authorization: str, target: Path,
+) -> tuple[str, str, str, int]:
+    headers = {"Authorization": authorization}
+    try:
+        async with httpx.AsyncClient(base_url=BUILD_URL, timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+            metadata_response = await client.get(f"/v1/builds/{build_id}", headers=headers)
+            if metadata_response.status_code == 404:
+                raise HTTPException(status_code=404, detail="Build not found for this account.")
+            if metadata_response.status_code in (401, 403):
+                raise HTTPException(status_code=401, detail="Build Service rejected the current Identity session.")
+            if metadata_response.status_code >= 500:
+                raise HTTPException(status_code=503, detail="Build Service is temporarily unavailable.")
+            if metadata_response.status_code != 200:
+                raise HTTPException(status_code=502, detail="Build Service returned an unexpected response.")
+            try:
+                build = metadata_response.json()["build"]
+                artifact = build["artifact"]
+            except (ValueError, KeyError, TypeError) as exc:
+                raise HTTPException(status_code=502, detail="Build Service returned incomplete artifact metadata.") from exc
+            if build.get("id") != build_id or build.get("project_id") != project_id:
+                raise HTTPException(status_code=404, detail="Build does not belong to the requested project.")
+            if build.get("status") != "succeeded" or not isinstance(artifact, dict):
+                raise HTTPException(status_code=409, detail="Only a successful Android Build can be run.")
+            expected_sha = artifact.get("sha256")
+            expected_size = artifact.get("size_bytes")
+            if (
+                not isinstance(expected_sha, str)
+                or not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha)
+                or isinstance(expected_size, bool)
+                or not isinstance(expected_size, int)
+                or expected_size <= 0
+                or expected_size > MAX_APK_BYTES
+            ):
+                raise HTTPException(status_code=502, detail="Build Service artifact metadata failed validation.")
+
+            digest = hashlib.sha256()
+            total = 0
+            async with client.stream(
+                "GET", f"/v1/builds/{build_id}/artifact", headers=headers
+            ) as artifact_response:
+                if artifact_response.status_code == 404:
+                    raise HTTPException(status_code=404, detail="Build artifact not found.")
+                if artifact_response.status_code in (401, 403):
+                    raise HTTPException(status_code=401, detail="Build Service rejected artifact access.")
+                if artifact_response.status_code >= 500:
+                    raise HTTPException(status_code=503, detail="Build artifact service is temporarily unavailable.")
+                if artifact_response.status_code != 200:
+                    raise HTTPException(status_code=502, detail="Build artifact could not be retrieved.")
+                advertised = artifact_response.headers.get("content-length")
+                if advertised and advertised.isdigit() and int(advertised) != expected_size:
+                    raise HTTPException(status_code=502, detail="Build artifact size did not match its metadata.")
+                with target.open("xb") as output:
+                    async for chunk in artifact_response.aiter_bytes():
+                        total += len(chunk)
+                        if total > MAX_APK_BYTES or total > expected_size:
+                            raise HTTPException(status_code=413, detail="Build artifact exceeds its declared size.")
+                        digest.update(chunk)
+                        output.write(chunk)
+            actual_sha = digest.hexdigest()
+            if total != expected_size or actual_sha.lower() != expected_sha.lower():
+                raise HTTPException(status_code=409, detail="Build artifact integrity check failed.")
+            return expected_sha.lower(), actual_sha.lower(), str(build.get("project_version_id", "")), total
+    except HTTPException:
+        target.unlink(missing_ok=True)
+        raise
+    except httpx.HTTPError as exc:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=503, detail="Build Service could not be reached.") from exc
 
 def owned_session(session_id: str, owner_id: str) -> sqlite3.Row:
     with db() as conn:
@@ -429,51 +515,31 @@ async def get_runtime_capabilities():
 
 @app.post("/v1/runtime/sessions", status_code=202)
 async def create_runtime_session(
-    request: Request,
-    project_id: str = Header(alias="X-Appam-Project-Id"),
-    build_id: str = Header(alias="X-Appam-Build-Id"),
+    payload: RuntimeSessionRequest,
+    authorization: str | None = Header(default=None),
     user: dict = Depends(current_user),
 ):
     capabilities = runtime_capabilities()
     if not capabilities["kvm"]:
         raise HTTPException(status_code=503, detail=capabilities["message"])
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", project_id or ""):
-        raise HTTPException(status_code=422, detail="Invalid project identifier.")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", build_id or ""):
-        raise HTTPException(status_code=422, detail="Invalid build identifier.")
-    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if content_type not in ("application/vnd.android.package-archive", "application/octet-stream"):
-        raise HTTPException(status_code=415, detail="Upload the APK as application/vnd.android.package-archive.")
-    try:
-        advertised = int(request.headers.get("content-length", "0"))
-    except ValueError:
-        advertised = 0
-    if advertised > MAX_APK_BYTES:
-        raise HTTPException(status_code=413, detail="APK exceeds the configured upload limit.")
+    if not authorization:
+        raise HTTPException(status_code=401, detail="Authentication required.")
 
     session_id = str(uuid.uuid4())
     session_dir = SESSION_ROOT / session_id
     session_dir.mkdir(parents=True, exist_ok=False)
     apk_path = session_dir / "app.apk"
-    digest = hashlib.sha256()
-    total = 0
     try:
-        with apk_path.open("xb") as handle:
-            async for chunk in request.stream():
-                total += len(chunk)
-                if total > MAX_APK_BYTES:
-                    raise HTTPException(status_code=413, detail="APK exceeds the configured upload limit.")
-                digest.update(chunk)
-                handle.write(chunk)
-        if total < 4:
-            raise HTTPException(status_code=422, detail="Uploaded APK is empty or truncated.")
+        expected_sha, actual_sha, project_version_id, total = await fetch_verified_build_artifact(
+            payload.project_id, payload.build_id, authorization, apk_path
+        )
         package_name, activity_name = await inspect_apk(apk_path)
     except HTTPException:
         shutil.rmtree(session_dir, ignore_errors=True)
         raise
     except Exception as exc:
         shutil.rmtree(session_dir, ignore_errors=True)
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=f"Verified Build APK could not be prepared: {str(exc)[:500]}") from exc
 
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -495,15 +561,16 @@ async def create_runtime_session(
                (id,owner_id,project_id,build_id,state,avd_name,emulator_port,package_name,
                 activity_name,apk_sha256,apk_size,created_at,updated_at)
                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (session_id, user["id"], project_id, build_id, "starting", avd_name, port,
-             package_name, activity_name, digest.hexdigest(), total, now, now),
+            (session_id, user["id"], payload.project_id, payload.build_id, "starting", avd_name, port,
+             package_name, activity_name, actual_sha, total, now, now),
         )
 
     asyncio.create_task(boot_runtime_session(session_id))
     return {"session": {
-        "id": session_id, "project_id": project_id, "build_id": build_id,
-        "status": "starting", "package_name": package_name, "activity_name": activity_name,
-        "apk_sha256": digest.hexdigest(), "apk_size_bytes": total,
+        "id": session_id, "project_id": payload.project_id, "build_id": payload.build_id,
+        "project_version_id": project_version_id, "status": "starting",
+        "package_name": package_name, "activity_name": activity_name,
+        "apk_sha256": expected_sha, "apk_size_bytes": total,
         "stream_path": f"/v1/runtime/sessions/{session_id}/stream",
     }}
 
