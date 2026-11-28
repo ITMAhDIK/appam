@@ -9,6 +9,7 @@
  let previewSession=null,streamController=null,selectedDevice="phone";
  let chatSubmitting=false;
  let conversationId=params.get("conversation_id")||"";
+ let chatMode="edit";
  $("#projectTitle").textContent=name;$("#treeProjectName").textContent=name.toLowerCase().replace(/\s+/g,"-");$("#chatProjectName").textContent=name;
  $("#previewFrame").srcdoc=emptyDocument("برای اتصال پیش‌نمایش زنده، Studio را با project_id باز کن و ابتدا با حساب خودت وارد شو تا نشست امن مرورگر به‌صورت خودکار استفاده شود.");
  const toast=m=>{const el=$("#studioToast");el.textContent=m;el.classList.add("show");clearTimeout(window.__st);window.__st=setTimeout(()=>el.classList.remove("show"),3200);};
@@ -219,9 +220,18 @@
   logs("Studio AI request submitted to Orchestrator.","log-info");
   try{
    const result=await serviceApi("orchestrator","v1/projects/"+encodeURIComponent(projectId)+"/chat",{
-    method:"POST",body:JSON.stringify({message:value,conversation_id:conversationId})
+    method:"POST",body:JSON.stringify({message:value,mode:chatMode,conversation_id:conversationId})
    });
-   if(!result||result.applied!==true||!result.version||!result.version.id){
+   if(!result||!result.conversation_id||!result.assistant_message){
+    throw new Error("Orchestrator did not return a persisted assistant response.");
+   }
+   conversationId=result.conversation_id;
+   if(result.mode==="chat"){
+    appendMessage("دستیار Appam",result.assistant_message,"assistant");
+    logs("Studio conversation saved · "+(result.provider_model||"managed model"),"log-success");
+    return;
+   }
+   if(result.mode!=="edit"||result.applied!==true||!result.version||!result.version.id){
     throw new Error("Orchestrator did not confirm a saved Workspace version.");
    }
    selectedVersionId=result.version.id;
@@ -267,6 +277,11 @@
   }
  });
 
+ document.querySelectorAll("[data-studio-mode]").forEach(button=>button.addEventListener("click",()=>{
+  chatMode=button.dataset.studioMode==="chat"?"chat":"edit";
+  document.querySelectorAll("[data-studio-mode]").forEach(item=>item.classList.toggle("active",item===button));
+  $("#chatInput").placeholder=chatMode==="chat"?"پرسشت را درباره پروژه یا برنامه‌نویسی بنویس…":"تغییر موردنظرت را برای اعمال در پروژه بنویس…";
+ }));
  function appendMessage(who,text,kind){const wrap=document.createElement("div"),inner=document.createElement("div"),small=document.createElement("small"),p=document.createElement("p");wrap.className="message "+kind;small.textContent=who;p.textContent=text;inner.append(small,p);if(kind==="assistant"){const a=document.createElement("span");a.className="message-avatar";a.textContent="✦";wrap.append(a);}wrap.append(inner);$("#chatMessages").append(wrap);$("#chatMessages").scrollTop=$("#chatMessages").scrollHeight;}
  document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{$("#chatInput").value=b.dataset.prompt;$("#chatInput").focus();}));
  async function bootstrapStudio(){
