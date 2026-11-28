@@ -201,6 +201,7 @@ jobs:
           docker run -d --name appam-android-runtime-ci \
             --add-host host.docker.internal:host-gateway \
             --device /dev/kvm:/dev/kvm \
+            --security-opt seccomp=unconfined \
             --shm-size=2g \
             -p 8008:8008 \
             -e APP_ENV=test \
