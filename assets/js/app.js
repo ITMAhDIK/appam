@@ -43,6 +43,16 @@
     element.classList.toggle("error", Boolean(isError));
   }
 
+  function normalizeDigits(value) {
+    const persian = "۰۱۲۳۴۵۶۷۸۹";
+    const arabic = "٠١٢٣٤٥٦٧٨٩";
+    return String(value || "").replace(/[۰-۹٠-٩]/g, (digit) => {
+      const faIndex = persian.indexOf(digit);
+      const index = faIndex >= 0 ? faIndex : arabic.indexOf(digit);
+      return index >= 0 ? String(index) : digit;
+    });
+  }
+
   function setAuthView(state) {
     authState = state;
     const panels = {
@@ -56,6 +66,8 @@
     });
     $("#authTabs").hidden = state !== "credentials";
     $("#authBack").hidden = state === "credentials";
+    $("#authPasswordConfirmWrap").hidden = state !== "credentials" || authMode !== "signup";
+    $("#authForgot").hidden = state !== "credentials" || authMode !== "login";
     $("#authSubmit").textContent = ({
       credentials: authMode === "login" ? "ورود به حساب" : "ایجاد حساب",
       verify: "تأیید کد و ورود",
@@ -70,13 +82,15 @@
       $("#authPassword").autocomplete = authMode === "login" ? "current-password" : "new-password";
     } else if (state === "verify") {
       $("#authTitle").textContent = "تأیید اطلاعات تماس";
-      $("#authIntro").textContent = "برای فعال‌سازی حساب، کد ارسال‌شده را وارد کن.";
+      const target = pendingChallenge && pendingChallenge.contact ? " به " + pendingChallenge.contact : "";
+      $("#authIntro").textContent = "کد شش‌رقمی" + target + " ارسال شده است. برای فعال‌سازی حساب آن را وارد کن.";
     } else if (state === "reset-request") {
       $("#authTitle").textContent = "بازیابی رمز عبور";
       $("#authIntro").textContent = "کد بازیابی برای حساب ثبت‌شده ارسال می‌شود.";
     } else {
       $("#authTitle").textContent = "تنظیم رمز عبور جدید";
-      $("#authIntro").textContent = "کد بازیابی و رمز عبور جدید را وارد کن.";
+      const target = pendingChallenge && pendingChallenge.contact ? " برای " + pendingChallenge.contact : "";
+      $("#authIntro").textContent = "کد بازیابی" + target + " و رمز عبور جدید را وارد کن.";
     }
     authMessage("");
   }
@@ -130,6 +144,16 @@
       return;
     }
 
+    const confirmation = $("#authPasswordConfirm").value;
+    if (password.length < 10 || !/[A-Za-zآ-ی]/.test(password) || !/[0-9]/.test(normalizeDigits(password))) {
+      authMessage("رمز عبور باید حداقل ۱۰ کاراکتر و شامل حرف و عدد باشد.", true);
+      return;
+    }
+    if (password !== confirmation) {
+      authMessage("تکرار رمز عبور با رمز اصلی یکسان نیست.", true);
+      return;
+    }
+
     try {
       const data = await AppamAuth.request("identity", "v1/auth/signup", {
         method: "POST",
@@ -157,7 +181,7 @@
     if (!pendingChallenge || pendingChallenge.purpose !== "signup") {
       throw new Error("درخواست تأیید معتبری پیدا نشد. ثبت‌نام را دوباره آغاز کن.");
     }
-    const code = $("#authCode").value.trim().replace(/\D/g, "");
+    const code = normalizeDigits($("#authCode").value.trim()).replace(/\D/g, "");
     if (!/^\d{6}$/.test(code)) {
       authMessage("کد تأیید باید دقیقاً ۶ رقم باشد.", true);
       return;
@@ -197,14 +221,19 @@
     if (!pendingChallenge || pendingChallenge.purpose !== "reset") {
       throw new Error("درخواست بازیابی معتبری پیدا نشد. دوباره درخواست کد بده.");
     }
-    const code = $("#authResetCode").value.trim().replace(/\D/g, "");
+    const code = normalizeDigits($("#authResetCode").value.trim()).replace(/\D/g, "");
     const newPassword = $("#authNewPassword").value;
+    const passwordConfirmation = $("#authNewPasswordConfirm").value;
     if (!/^\d{6}$/.test(code)) {
       authMessage("کد بازیابی باید دقیقاً ۶ رقم باشد.", true);
       return;
     }
-    if (newPassword.length < 10 || !/[A-Za-zآ-ی]/.test(newPassword) || !/\d/.test(newPassword)) {
+    if (newPassword.length < 10 || !/[A-Za-zآ-ی]/.test(newPassword) || !/[0-9]/.test(normalizeDigits(newPassword))) {
       authMessage("رمز جدید باید حداقل ۱۰ کاراکتر و شامل حرف و عدد باشد.", true);
+      return;
+    }
+    if (newPassword !== passwordConfirmation) {
+      authMessage("تکرار رمز عبور جدید با رمز اصلی یکسان نیست.", true);
       return;
     }
     await AppamAuth.request("identity", "v1/auth/password-reset/confirm", {
@@ -301,7 +330,10 @@
         toast(error.message);
       }
     } else {
-      setAuthView("credentials");
+      readPendingChallenge();
+      if (pendingChallenge && pendingChallenge.purpose === "signup") setAuthView("verify");
+      else if (pendingChallenge && pendingChallenge.purpose === "reset") setAuthView("reset-confirm");
+      else setAuthView("credentials");
       open("authModal");
     }
   });
