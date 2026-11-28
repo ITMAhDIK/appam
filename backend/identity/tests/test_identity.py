@@ -53,6 +53,22 @@ def test_signup_verification_and_me(client):
     assert response.json()["user"]["contact"] == "test@example.com"
 
 
+def test_verification_accepts_persian_and_arabic_digits(client):
+    c, _ = client
+    signup = c.post("/v1/auth/signup", json={
+        "phone_or_email": "persian-otp@example.com",
+        "password": "StrongPass123",
+    })
+    assert signup.status_code == 201
+    code = signup.json()["development_verification_code"]
+    persian_code = code.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+    response = c.post("/v1/auth/verify", json={
+        "challenge_id": signup.json()["challenge_id"],
+        "code": persian_code,
+    })
+    assert response.status_code == 200
+
+
 def test_duplicate_signup_rejected(client):
     c, _ = client
     signup_and_verify(c)
