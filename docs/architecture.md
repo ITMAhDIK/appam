@@ -1,29 +1,31 @@
 # Appam architecture
 
-Appam is being developed as independently deployable services with explicit ownership boundaries.
+Appam is developed as independently deployable services with explicit ownership boundaries.
 
-## Implemented foundations
+## Implemented service foundations
 
-- **Identity Service:** account lifecycle, verification challenges, password hashing, access/refresh tokens and role management.
-- **Project & Workspace Service:** owns project metadata, source-file manifests/content and immutable version snapshots. It authenticates Identity access tokens and enforces owner-level isolation.
+- **Identity Service:** signup, contact verification challenge, login, JWT access and rotating refresh tokens, logout, roles, admin user management and active-account controls.
+- **Project & Workspace:** owns project metadata, source files and immutable snapshots; enforces owner isolation and supports idempotent atomic workspace batches.
+- **Orchestrator:** persists user-owned proposals, checks project ownership through Project & Workspace, waits for explicit approval, and applies generated file batches through the workspace API.
 
-## Planned service boundaries
+## Remaining service boundaries
 
 - **API Gateway:** public entry point, routing, request limits and cross-cutting policies.
-- **Orchestrator:** proposal approval lifecycle and agent execution coordination. User approval is required before agent execution.
-- **Project & Workspace:** project CRUD, editable source files, version history and restore.
+- **Managed AI Agent Provider:** server-side model selection and agent orchestration. The current built-in template agent is deterministic and is not a connected LLM.
 - **Billing:** plans, orders, payments and entitlements.
-- **Android Build:** isolated build jobs, artifact storage and APK delivery.
+- **Android Build:** isolated Gradle build jobs, artifact storage and APK delivery.
 
-## Project lifecycle contract
+## Approval-gated project lifecycle
 
-1. A user submits an app idea.
-2. Orchestrator creates a proposal; the user explicitly approves it.
-3. Only after approval may agents create or modify project files.
-4. Project & Workspace persists each file mutation and creates an immutable snapshot.
-5. The user can reopen a project, inspect history and restore an earlier snapshot.
-6. Android Build consumes a selected project version and produces a build artifact (future integration).
+1. A user creates a project through Project & Workspace.
+2. Orchestrator verifies project ownership using the user's Identity access token.
+3. Orchestrator creates and persists a proposal plus generated file manifest. No workspace writes occur at this point.
+4. The user explicitly approves the proposal.
+5. Orchestrator applies the complete file set through the workspace batch API.
+6. Project & Workspace applies all file upserts atomically and records one immutable version. The plan ID is the idempotency key for safe retries.
+7. A revision request regenerates a proposal but does not modify files; a new explicit approval is required.
+8. Android Build will later consume a selected workspace version and produce an APK.
 
-## Current deployment constraints
+## Deployment constraints
 
-The local stack uses separate SQLite volumes for Identity and Projects. This provides persistent single-instance development storage, not a horizontally scalable production data tier. Gateway routing, Studio integration, actual agent execution and Android APK compilation are not implemented yet.
+Local development uses separate SQLite volumes for Identity, Projects and Orchestrator. This is persistent single-instance storage, not a horizontally scalable production data tier. SMS/email OTP delivery, gateway routing, managed LLM provider, Studio integration and APK compilation remain unimplemented.

@@ -24,7 +24,15 @@ services:
   orchestrator:
     build: ./orchestrator
     ports: ["8002:8002"]
-    environment: { PORT: "8002" }
+    environment:
+      PORT: "8002"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      ORCHESTRATOR_DATABASE_PATH: /data/orchestrator.sqlite3
+      PROJECTS_URL: http://projects:8003
+    volumes:
+      - orchestrator_data:/data
+    depends_on: [identity, projects]
   projects:
     build: ./projects
     ports: ["8003:8003"]
@@ -51,3 +59,4 @@ services:
 volumes:
   identity_data:
   projects_data:
+  orchestrator_data:

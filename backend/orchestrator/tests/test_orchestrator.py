@@ -1,0 +1,118 @@
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import httpx
+import jwt
+import pytest
+from fastapi.testclient import TestClient
+
+import app as orchestrator
+spec_path = Path(__file__).resolve().parents[2] / "projects" / "app.py"
+import importlib.util
+spec = importlib.util.spec_from_file_location("projects_app", spec_path)
+projects_app = importlib.util.module_from_spec(spec)
+sys.modules["projects_app"] = projects_app
+spec.loader.exec_module(projects_app)
+
+
+def auth(user_id=None):
+    now=int(time.time())
+    raw=jwt.encode({"sub":user_id or str(uuid.uuid4()),"roles":["user"],
+      "iss":"appam-identity","iat":now,"exp":now+600,"type":"access"},
+      orchestrator.JWT_SECRET,algorithm="HS256")
+    return {"Authorization":f"Bearer {raw}"}
+
+
+@pytest.fixture()
+def clients(tmp_path,monkeypatch):
+    monkeypatch.setattr(orchestrator,"DATABASE_PATH",str(tmp_path/"orchestrator.sqlite3"))
+    monkeypatch.setattr(projects_app,"DATABASE_PATH",str(tmp_path/"projects.sqlite3"))
+    projects_app.init_db(); orchestrator.init_db()
+    async def override_client():
+        transport=httpx.ASGITransport(app=projects_app.app)
+        async with httpx.AsyncClient(transport=transport,base_url="http://projects") as client:
+            yield client
+    orchestrator.app.dependency_overrides[orchestrator.get_projects_client]=override_client
+    with TestClient(projects_app.app) as pc, TestClient(orchestrator.app) as oc:
+        yield pc,oc
+    orchestrator.app.dependency_overrides.clear()
+
+
+def make_project(client,headers):
+    result=client.post("/v1/projects",headers=headers,json={"name":"Demo App"})
+    assert result.status_code==201
+    return result.json()["project"]["id"]
+
+
+def test_plan_requires_auth_and_owned_project(clients):
+    pc,oc=clients; owner=auth(); pid=make_project(pc,owner)
+    body={"project_id":pid,"idea":"A useful app idea with enough detail to proceed"}
+    assert oc.post("/v1/plans",json=body).status_code==401
+    assert oc.post("/v1/plans",headers=auth(),json=body).status_code==404
+    body["project_id"]=str(uuid.uuid4())
+    assert oc.post("/v1/plans",headers=owner,json=body).status_code==404
+
+
+def test_approval_gate_applies_files_only_after_user_approval(clients):
+    pc,oc=clients; headers=auth(); pid=make_project(pc,headers)
+    response=oc.post("/v1/plans",headers=headers,json={"project_id":pid,
+      "idea":"A Persian family expense tracker with monthly reports"})
+    assert response.status_code==201
+    plan=response.json()["plan"]
+    assert plan["state"]=="awaiting_approval" and len(plan["files"])==6
+    assert response.json()["proposal"]["approval_required"] is True
+    assert pc.get(f"/v1/projects/{pid}/files",headers=headers).json()["total"]==0
+    applied=oc.post(f"/v1/plans/{plan['id']}/approve",headers=headers)
+    assert applied.status_code==200 and applied.json()["plan"]["state"]=="applied"
+    files=pc.get(f"/v1/projects/{pid}/files",headers=headers).json()
+    assert files["total"]==6
+    main=next(x["path"] for x in plan["files"] if x["path"].endswith("MainActivity.kt"))
+    source=pc.get(f"/v1/projects/{pid}/files/{main}",headers=headers).json()["file"]["content"]
+    assert "class MainActivity" in source and "com.appam.demoapp" in source
+
+
+def test_approval_is_idempotent_and_creates_one_snapshot(clients):
+    pc,oc=clients; headers=auth(); pid=make_project(pc,headers)
+    plan=oc.post("/v1/plans",headers=headers,json={"project_id":pid,
+      "idea":"A daily habit tracker with reminders and streaks"}).json()["plan"]
+    one=oc.post(f"/v1/plans/{plan['id']}/approve",headers=headers)
+    two=oc.post(f"/v1/plans/{plan['id']}/approve",headers=headers)
+    assert one.status_code==two.status_code==200
+    assert one.json()["plan"]["result"]==two.json()["plan"]["result"]
+    assert pc.get(f"/v1/projects/{pid}/versions",headers=headers).json()["total"]==2
+
+
+def test_revision_requires_a_fresh_approval(clients):
+    pc,oc=clients; headers=auth(); pid=make_project(pc,headers)
+    plan=oc.post("/v1/plans",headers=headers,json={"project_id":pid,
+      "idea":"A recipe collection application for home cooks"}).json()["plan"]
+    revised=oc.post(f"/v1/plans/{plan['id']}/changes",headers=headers,
+      json={"feedback":"Make the interface compact and easy to read"})
+    assert revised.status_code==200
+    assert revised.json()["plan"]["revision"]==2
+    assert revised.json()["plan"]["state"]=="awaiting_approval"
+    assert pc.get(f"/v1/projects/{pid}/files",headers=headers).json()["total"]==0
+    assert oc.post(f"/v1/plans/{plan['id']}/approve",headers=headers).status_code==200
+
+
+def test_plan_owner_isolation_and_agent_validation(clients):
+    pc,oc=clients; owner,stranger=auth(),auth(); pid=make_project(pc,owner)
+    invalid=oc.post("/v1/plans",headers=owner,json={"project_id":pid,
+      "idea":"A validated app idea long enough to pass request validation",
+      "selected_agents":["untrusted-agent"]})
+    assert invalid.status_code==422
+    plan=oc.post("/v1/plans",headers=owner,json={"project_id":pid,
+      "idea":"A validated app idea long enough to pass request validation"}).json()["plan"]
+    assert oc.get(f"/v1/plans/{plan['id']}",headers=stranger).status_code==404
+    assert oc.post(f"/v1/plans/{plan['id']}/approve",headers=stranger).status_code==404
+
+
+def test_changes_are_rejected_after_execution(clients):
+    pc,oc=clients; headers=auth(); pid=make_project(pc,headers)
+    plan=oc.post("/v1/plans",headers=headers,json={"project_id":pid,
+      "idea":"A personal reading list application with categories"}).json()["plan"]
+    assert oc.post(f"/v1/plans/{plan['id']}/approve",headers=headers).status_code==200
+    assert oc.post(f"/v1/plans/{plan['id']}/changes",headers=headers,
+      json={"feedback":"Please change the layout"}).status_code==409
