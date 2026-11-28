@@ -125,3 +125,24 @@ def test_android_build_routes_are_allowlisted_with_owner_scoped_methods():
 def test_orchestrator_studio_chat_route_is_allowlisted():
     assert gateway.route_allowed("orchestrator", "v1/projects/project_123/chat", "POST")
     assert not gateway.route_allowed("orchestrator", "v1/projects/project_123/chat", "GET")
+
+
+def test_projects_workspace_routes_are_allowlisted_with_narrow_methods():
+    project = "project-123"
+    assert gateway.route_allowed("projects", f"v1/projects/{project}/versions/version-1", "GET")
+    assert gateway.route_allowed("projects", f"v1/projects/{project}/versions/version-1/restore", "POST")
+    assert gateway.route_allowed("projects", f"v1/projects/{project}/files/app/src/Main.kt", "GET")
+    assert gateway.route_allowed("projects", f"v1/projects/{project}/files/app/src/Main.kt", "PUT")
+    assert gateway.route_allowed("projects", f"v1/projects/{project}/files/app/src/Main.kt", "DELETE")
+    assert gateway.route_allowed("projects", f"v1/projects/{project}/workspace/batch", "PUT")
+    assert not gateway.route_allowed("projects", f"v1/projects/{project}/workspace/batch", "GET")
+    assert not gateway.route_allowed("projects", f"v1/projects/{project}/versions/version-1", "DELETE")
+
+
+def test_studio_conversation_routes_are_allowlisted_but_not_writable_messages():
+    project = "project-123"
+    conversation = "conversation-123"
+    assert gateway.route_allowed("orchestrator", f"v1/projects/{project}/conversations", "GET")
+    assert gateway.route_allowed("orchestrator", f"v1/projects/{project}/conversations", "POST")
+    assert gateway.route_allowed("orchestrator", f"v1/projects/{project}/conversations/{conversation}/messages", "GET")
+    assert not gateway.route_allowed("orchestrator", f"v1/projects/{project}/conversations/{conversation}/messages", "POST")
