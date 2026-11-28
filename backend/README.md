@@ -8,14 +8,8 @@ Independently deployable FastAPI services for Appam.
 docker compose up --build
 ```
 
-Gateway: http://localhost:8080/health  
-Identity: http://localhost:8001/health  
-Orchestrator: http://localhost:8002/health  
-Projects: http://localhost:8003/health  
-Billing: http://localhost:8004/health  
-Android Build: http://localhost:8005/health  
-Preview Engine: http://localhost:8006/health  
-Admin API: routed only through Gateway at http://localhost:8080/api/admin/
+Public/local entry point: http://localhost:8080/health  
+All service containers (Identity, Projects, Orchestrator, Billing, Android Build, Preview and Admin) are private to the Docker network. Only the Gateway publishes a host port. Admin API is routed only through Gateway at http://localhost:8080/api/admin/.
 
 ## Service status
 
