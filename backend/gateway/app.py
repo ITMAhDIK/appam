@@ -2,7 +2,8 @@
 import os
 import re
 import httpx
-from fastapi import FastAPI, HTTPException, Request, Response
+import websockets
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.middleware.cors import CORSMiddleware
@@ -15,6 +16,7 @@ ROUTES={
  "billing":os.getenv("BILLING_URL","http://billing:8004"),
  "build":os.getenv("BUILD_URL","http://android-build:8005"),
  "preview":os.getenv("PREVIEW_URL","http://preview:8006"),
+ "runtime":os.getenv("ANDROID_RUNTIME_URL","http://android-runtime:8008"),
  "admin":os.getenv("ADMIN_URL","http://admin:8007")}
 APP_ENV=os.getenv("APP_ENV","development").lower()
 origins=[x.strip() for x in os.getenv("GATEWAY_ALLOWED_ORIGINS","http://localhost:8000").split(",") if x.strip()]
@@ -84,6 +86,16 @@ def route_allowed(service:str,path:str,method:str)->bool:
  if service=="preview":
   if path=="v1/runtime/capabilities": return method=="GET"
   return method in ("GET","POST","DELETE") and (path=="health" or parts[:2]==["v1","previews"])
+ if service=="runtime":
+  if path in ("health","health/live","v1/runtime/capabilities"):
+   return method=="GET"
+  if path=="v1/runtime/sessions":
+   return method in ("GET","POST")
+  match=re.fullmatch(r"v1/runtime/sessions/([A-Za-z0-9_-]{1,80})(?:/(stream))?",path)
+  if match:
+   action=match.group(2)
+   return (method=="WEBSOCKET" and action=="stream") or (method in ("GET","DELETE") and action is None)
+  return False
  if service=="admin":
   if path=="health" or path in {"v1/overview","v1/users","v1/projects","v1/models","v1/pricing","v1/usage","v1/audit"}:
    return method=="GET"
@@ -130,7 +142,8 @@ async def proxy(service:str,path:str,request:Request):
  if not route_allowed(service,path,request.method):
   raise HTTPException(404,"Service route is not allowlisted.")
  body=await request.body()
- if len(body)>1024*1024: raise HTTPException(413,"Gateway request body exceeds 1 MiB.")
+ body_limit=100*1024*1024 if service=="runtime" and path=="v1/runtime/sessions" and request.method=="POST" else 1024*1024
+ if len(body)>body_limit: raise HTTPException(413,"Gateway request body exceeds the configured service upload limit.")
  forwarded={}
  for name in ("authorization","content-type","accept","if-none-match","last-event-id"):
   value=request.headers.get(name)
@@ -156,3 +169,43 @@ async def proxy(service:str,path:str,request:Request):
   return Response(status_code=204,headers=headers)
  return StreamingResponse(upstream.aiter_raw(),status_code=upstream.status_code,
   headers=headers,background=BackgroundTask(cleanup))
+
+@app.websocket("/api/{service}/{path:path}")
+async def proxy_websocket(websocket:WebSocket,service:str,path:str):
+ if service not in ROUTES or not route_allowed(service,path,"WEBSOCKET"):
+  await websocket.close(code=1008)
+  return
+ base=ROUTES[service].rstrip("/")
+ upstream_base=("wss://" + base[8:]) if base.startswith("https://") else ("ws://" + base[7:]) if base.startswith("http://") else base
+ query=websocket.url.query
+ upstream_url=f"{upstream_base}/{path}"+(f"?{query}" if query else "")
+ try:
+  async with websockets.connect(upstream_url,max_size=None,ping_interval=20,ping_timeout=20) as upstream:
+   await websocket.accept()
+   async def browser_to_service():
+    while True:
+     item=await websocket.receive()
+     if item["type"]=="websocket.disconnect":
+      return
+     if item.get("bytes") is not None:
+      await upstream.send(item["bytes"])
+     elif item.get("text") is not None:
+      await upstream.send(item["text"])
+   async def service_to_browser():
+    async for item in upstream:
+     if isinstance(item,bytes):
+      await websocket.send_bytes(item)
+     else:
+      await websocket.send_text(item)
+   tasks=[asyncio.create_task(browser_to_service()),asyncio.create_task(service_to_browser())]
+   done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+   for task in pending:
+    task.cancel()
+   await asyncio.gather(*tasks,return_exceptions=True)
+ except WebSocketDisconnect:
+  return
+ except Exception:
+  try:
+   await websocket.close(code=1011)
+  except Exception:
+   pass
