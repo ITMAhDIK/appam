@@ -149,13 +149,16 @@
   if(runtimeSocket){runtimeSocket.close();runtimeSocket=null;}
   const canvas=$("#runtimeScreen"),context=canvas.getContext("2d");
   $("#runtimeStreamStatus").textContent="در حال اتصال به تصویر زنده…";
-  const socket=new WebSocket(runtimeWebSocketUrl(sessionId),["appam.runtime",window.AppamAuth.getAccessToken()]);
+  const socket=new WebSocket(runtimeWebSocketUrl(sessionId));
   runtimeSocket=socket;
   socket.binaryType="blob";
+  let resolveAuth,rejectAuth;
+  const authHandshake=new Promise((resolve,reject)=>{resolveAuth=resolve;rejectAuth=reject;});
   socket.onmessage=async event=>{
    if(typeof event.data==="string"){
     try{
      const message=JSON.parse(event.data);
+     if(message.type==="auth_ack"){resolveAuth();return;}
      if(message.type==="input_error")logs("Android touch input: "+message.message,"log-warn");
     }catch(_){}
     return;
@@ -170,17 +173,20 @@
     setPreviewStatus("Emulator واقعی · در حال اجرا",true);
    }catch(error){logs("Could not render Android screen frame: "+error.message,"log-warn");}
   };
-  await new Promise((resolve,reject)=>{
-   const timer=setTimeout(()=>reject(new Error("اتصال تصویر Emulator بیش از حد طول کشید.")),20000);
-   socket.onopen=()=>{clearTimeout(timer);resolve();};
-   socket.onerror=()=>{clearTimeout(timer);reject(new Error("اتصال WebSocket تصویر Emulator برقرار نشد."));};
-   socket.onclose=event=>{
-    clearTimeout(timer);
-    if(runtimeSocket===socket)runtimeSocket=null;
-    if(event.code!==1000)$("#runtimeStreamStatus").textContent="اتصال تصویر قطع شد · کد "+event.code;
-    if(event.code===4401)logs("Runtime stream authentication expired; reconnect after signing in again.","log-warn");
-   };
-  });
+  const authTimer=setTimeout(()=>rejectAuth(new Error("احراز هویت جریان تصویر Android ناموفق بود.")),20000);
+  socket.onopen=()=>{
+   socket.send(JSON.stringify({type:"auth",token:window.AppamAuth.getAccessToken()}));
+  };
+  socket.onerror=()=>{clearTimeout(authTimer);rejectAuth(new Error("اتصال WebSocket تصویر Emulator برقرار نشد."));};
+  socket.onclose=event=>{
+   clearTimeout(authTimer);
+   if(runtimeSocket===socket)runtimeSocket=null;
+   if(event.code!==1000)$("#runtimeStreamStatus").textContent="اتصال تصویر قطع شد · کد "+event.code;
+   if(event.code===4401)logs("Runtime stream authentication failed or expired.","log-warn");
+   if(event.code!==1000)rejectAuth(new Error("اتصال یا احراز هویت جریان تصویر قطع شد (کد "+event.code+")."));
+  };
+  await authHandshake;
+  clearTimeout(authTimer);
   logs("Live Android Emulator screen stream connected.","log-success");
  }
  async function stopRuntimeSession(){
