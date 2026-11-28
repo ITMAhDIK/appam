@@ -144,6 +144,13 @@ def detect_kvm() -> tuple[bool, str]:
         return False, "Android Emulator binary is missing."
     if not ADB_BIN.is_file():
         return False, "Android Debug Bridge is missing."
+    if not AVDMANAGER_BIN.is_file():
+        return False, "Android Virtual Device Manager is missing."
+    if not AAPT_BIN.is_file():
+        return False, "Android package inspection tool (aapt) is missing."
+    system_image_dir = ANDROID_HOME / "system-images" / "android-35" / "google_apis" / "x86_64"
+    if not system_image_dir.is_dir():
+        return False, "Required Android 35 x86_64 Google APIs system image is missing."
     kvm_path = Path("/dev/kvm")
     if not kvm_path.exists():
         return False, "KVM device /dev/kvm is not mounted into the Runtime Service."
