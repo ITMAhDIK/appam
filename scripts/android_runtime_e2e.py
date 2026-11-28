@@ -63,14 +63,24 @@ async def main() -> None:
             stream_url += f"/v1/runtime/sessions/{session_id}/stream"
             async with websockets.connect(
                 stream_url, max_size=8 * 1024 * 1024, open_timeout=20,
-                subprotocols=["appam.runtime", token],
             ) as socket:
+                await socket.send(json.dumps({"type": "auth", "token": token}))
+                authenticated = False
                 frame = None
-                for _ in range(20):
+                for _ in range(30):
                     message = await asyncio.wait_for(socket.recv(), timeout=30)
+                    if isinstance(message, str):
+                        control = json.loads(message)
+                        if control.get("type") == "auth_ack":
+                            authenticated = True
+                        elif control.get("type") == "input_error":
+                            raise RuntimeError(f"Runtime rejected WebSocket input: {control}")
+                        continue
                     if isinstance(message, bytes):
                         frame = message
                         break
+                if not authenticated:
+                    raise RuntimeError("Runtime WebSocket did not acknowledge the Identity token.")
                 if not frame or not frame.startswith(b"\xff\xd8"):
                     raise RuntimeError("Runtime did not stream a valid JPEG screen frame.")
                 Path(args.screenshot).parent.mkdir(parents=True, exist_ok=True)
