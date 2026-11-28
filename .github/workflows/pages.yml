@@ -2,7 +2,7 @@ name: Deploy Appam frontend to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/appam-platform-foundation]
   workflow_dispatch:
 
 permissions:
