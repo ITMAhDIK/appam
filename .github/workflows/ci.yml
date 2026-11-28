@@ -33,8 +33,51 @@ jobs:
       - name: Run projects unit and integration tests
         working-directory: backend/projects
         run: PYTHONPATH=. pytest -q
+      - name: Install Android Build service dependencies
+        run: pip install -r backend/android-build/requirements.txt
+      - name: Run Android Build service tests
+        working-directory: backend/android-build
+        run: PYTHONPATH=. pytest -q
       - name: Install orchestrator dependencies
         run: pip install -r backend/orchestrator/requirements.txt
       - name: Run orchestrator and workspace integration tests
         working-directory: backend/orchestrator
         run: PYTHONPATH=. pytest -q
+
+  android-apk-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android SDK platform and build tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Set up Gradle 9.6.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+      - name: Build a real Kotlin Android APK in the isolated worker entrypoint
+        run: |
+          mkdir -p "$RUNNER_TEMP/appam-output" "$RUNNER_TEMP/gradle" "$RUNNER_TEMP/home"
+          GRADLE_USER_HOME="$RUNNER_TEMP/gradle" HOME="$RUNNER_TEMP/home" \
+            bash backend/android-build/worker/appam-build-worker \
+              --source backend/android-build/samples/minimal-kotlin \
+              --output "$RUNNER_TEMP/appam-output" \
+              --variant debug
+          test -s "$RUNNER_TEMP/appam-output/app-debug.apk"
+          unzip -t "$RUNNER_TEMP/appam-output/app-debug.apk"
+      - name: Upload generated debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: appam-android-build-smoke-test-apk
+          path: ${{ runner.temp }}/appam-output/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
