@@ -1,0 +1,144 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: appam-runtime
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: appam-android-runtime-data
+  namespace: appam-runtime
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: android-runtime
+  namespace: appam-runtime
+  labels:
+    app.kubernetes.io/name: android-runtime
+    app.kubernetes.io/part-of: appam
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: android-runtime
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: android-runtime
+        app.kubernetes.io/part-of: appam
+    spec:
+      terminationGracePeriodSeconds: 120
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: Unconfined
+      nodeSelector:
+        appam.io/kvm: "true"
+      tolerations:
+        - key: appam.io/kvm
+          operator: Exists
+          effect: NoSchedule
+      imagePullSecrets:
+        - name: appam-ghcr-pull
+      containers:
+        - name: android-runtime
+          image: ghcr.io/itmahdik/appam-android-runtime:feat-appam-platform-foundation
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8008
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8008"
+            - name: APP_ENV
+              value: production
+            - name: IDENTITY_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: appam-runtime-secrets
+                  key: identity-jwt-secret
+            - name: ANDROID_RUNTIME_DATA_DIR
+              value: /data
+            - name: BUILD_URL
+              value: http://android-build.appam-builds.svc.cluster.local:8005
+            - name: ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS
+              value: "2"
+            - name: ANDROID_RUNTIME_MAX_PER_USER
+              value: "1"
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            allowPrivilegeEscalation: true
+          volumeMounts:
+            - name: kvm
+              mountPath: /dev/kvm
+            - name: runtime-data
+              mountPath: /data
+            - name: shared-memory
+              mountPath: /dev/shm
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 20
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "2"
+              memory: 3Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+      volumes:
+        - name: kvm
+          hostPath:
+            path: /dev/kvm
+            type: CharDevice
+        - name: runtime-data
+          persistentVolumeClaim:
+            claimName: appam-android-runtime-data
+        - name: shared-memory
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: android-runtime
+  namespace: appam-runtime
+  labels:
+    app.kubernetes.io/name: android-runtime
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: android-runtime
+  ports:
+    - name: http
+      port: 8008
+      targetPort: http
+      protocol: TCP

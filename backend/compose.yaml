@@ -1,0 +1,247 @@
+services:
+  gateway:
+    build: ./gateway
+    ports: ["8080:8080"]
+    environment:
+      IDENTITY_URL: http://identity:8001
+      ORCHESTRATOR_URL: http://orchestrator:8002
+      PROJECTS_URL: http://projects:8003
+      BILLING_URL: http://billing:8004
+      BUILD_URL: http://android-build:8005
+      PREVIEW_URL: http://preview:8006
+      ANDROID_RUNTIME_URL: http://android-runtime:8008
+      ADMIN_URL: http://admin:8007
+      GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+      APP_ENV: ${APP_ENV:-development}
+    depends_on: [identity, orchestrator, projects, billing, android-build, preview, admin]
+  identity-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: appam_identity
+      POSTGRES_USER: appam_identity
+      POSTGRES_PASSWORD: ${IDENTITY_POSTGRES_PASSWORD:-appam-local-dev-only}
+    volumes:
+      - identity_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appam_identity -d appam_identity"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  identity-migrate:
+    build: ./identity
+    command: ["python", "migrate_sqlite_to_postgres.py"]
+    restart: "no"
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_DATABASE_URL: postgresql://appam_identity:${IDENTITY_POSTGRES_PASSWORD:-appam-local-dev-only}@identity-db:5432/appam_identity
+      IDENTITY_LEGACY_DATABASE_PATH: /legacy-data/identity.sqlite3
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      IDENTITY_OTP_PEPPER: ${IDENTITY_OTP_PEPPER:-}
+    volumes:
+      - identity_data:/legacy-data:ro
+    depends_on:
+      identity-db:
+        condition: service_healthy
+  identity:
+    build: ./identity
+    expose: ["8001"]
+    environment:
+      PORT: "8001"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_DATABASE_URL: postgresql://appam_identity:${IDENTITY_POSTGRES_PASSWORD:-appam-local-dev-only}@identity-db:5432/appam_identity
+      IDENTITY_LEGACY_DATABASE_PATH: /legacy-data/identity.sqlite3
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      IDENTITY_ACCESS_TTL_SECONDS: "900"
+      IDENTITY_REFRESH_TTL_SECONDS: "2592000"
+      IDENTITY_OTP_PEPPER: ${IDENTITY_OTP_PEPPER:-}
+      IDENTITY_OTP_TTL_SECONDS: ${IDENTITY_OTP_TTL_SECONDS:-600}
+      IDENTITY_OTP_RESEND_COOLDOWN_SECONDS: ${IDENTITY_OTP_RESEND_COOLDOWN_SECONDS:-60}
+      IDENTITY_PASSWORD_RESET_TTL_SECONDS: ${IDENTITY_PASSWORD_RESET_TTL_SECONDS:-600}
+      KAVENEGAR_API_KEY: ${KAVENEGAR_API_KEY:-}
+      KAVENEGAR_OTP_TEMPLATE: ${KAVENEGAR_OTP_TEMPLATE:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+    volumes:
+      - identity_data:/legacy-data:ro
+    depends_on:
+      identity-db:
+        condition: service_healthy
+      identity-migrate:
+        condition: service_completed_successfully
+  orchestrator:
+    build: ./orchestrator
+    expose: ["8002"]
+    environment:
+      PORT: "8002"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:-local-admin-internal-token-change-before-production}
+      ADMIN_URL: http://admin:8007
+      ORCHESTRATOR_DATABASE_PATH: /data/orchestrator.sqlite3
+      PROJECTS_URL: http://projects:8003
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_MODEL_PRODUCT: ${AI_MODEL_PRODUCT:-}
+      AI_MODEL_ARCHITECT: ${AI_MODEL_ARCHITECT:-}
+      AI_MODEL_UIUX: ${AI_MODEL_UIUX:-}
+      AI_MODEL_DEVELOPER: ${AI_MODEL_DEVELOPER:-}
+      AI_MODEL_QA: ${AI_MODEL_QA:-}
+      AI_MODEL_DEBUGGER: ${AI_MODEL_DEBUGGER:-}
+      AI_MODEL_RELEASE: ${AI_MODEL_RELEASE:-}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-90}
+      AI_MAX_TOKENS: ${AI_MAX_TOKENS:-6000}
+      AI_TEMPERATURE: ${AI_TEMPERATURE:-0.2}
+    volumes:
+      - orchestrator_data:/data
+    depends_on: [identity, projects]
+  projects:
+    build: ./projects
+    expose: ["8003"]
+    environment:
+      PORT: "8003"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:-local-admin-internal-token-change-before-production}
+      PROJECTS_DATABASE_PATH: /data/projects.sqlite3
+      PROJECTS_MAX_FILE_BYTES: ${PROJECTS_MAX_FILE_BYTES:-1048576}
+      PROJECTS_MAX_SNAPSHOT_BYTES: ${PROJECTS_MAX_SNAPSHOT_BYTES:-10485760}
+      PROJECTS_MAX_FILES: ${PROJECTS_MAX_FILES:-500}
+    volumes:
+      - projects_data:/data
+    depends_on: [identity]
+  billing:
+    build: ./billing
+    expose: ["8004"]
+    environment:
+      PORT: "8004"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:-local-admin-internal-token-change-before-production}
+      BILLING_DATABASE_PATH: /data/billing.sqlite3
+      BILLING_ZARINPAL_MERCHANT_ID: ${BILLING_ZARINPAL_MERCHANT_ID:-}
+      BILLING_ZARINPAL_SANDBOX: ${BILLING_ZARINPAL_SANDBOX:-true}
+      BILLING_CALLBACK_URL: ${BILLING_CALLBACK_URL:-http://localhost:8080/api/billing/v1/payments/zarinpal/callback}
+      BILLING_RETURN_URL: ${BILLING_RETURN_URL:-}
+      BILLING_MIN_TOPUP_RIAL: ${BILLING_MIN_TOPUP_RIAL:-100000}
+      BILLING_MAX_TOPUP_RIAL: ${BILLING_MAX_TOPUP_RIAL:-500000000}
+      BILLING_ORDER_TTL_SECONDS: ${BILLING_ORDER_TTL_SECONDS:-1800}
+    volumes:
+      - billing_data:/data
+    depends_on: [identity]
+  android-build:
+    build: ./android-build
+    expose: ["8005"]
+    environment:
+      PORT: "8005"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      PROJECTS_URL: http://projects:8003
+      ANDROID_BUILD_DATABASE_PATH: /data/android-builds.sqlite3
+      ANDROID_BUILD_DATA_DIR: /data/builds
+      ANDROID_BUILD_K8S_NAMESPACE: ${ANDROID_BUILD_K8S_NAMESPACE:-appam-builds}
+      ANDROID_BUILD_PVC_NAME: ${ANDROID_BUILD_PVC_NAME:-appam-android-build-data}
+      ANDROID_BUILD_WORKER_IMAGE: ${ANDROID_BUILD_WORKER_IMAGE:-ghcr.io/itmahdik/appam-android-builder:feat-appam-platform-foundation}
+      ANDROID_BUILD_TIMEOUT_SECONDS: ${ANDROID_BUILD_TIMEOUT_SECONDS:-1800}
+    volumes:
+      - android_build_data:/data
+    depends_on: [projects]
+
+  android-runtime:
+    build: ./android-runtime
+    profiles: ["android-runtime"]
+    devices:
+      - "/dev/kvm:/dev/kvm:rwm"
+    security_opt:
+      - seccomp=unconfined
+    shm_size: 2gb
+    expose: ["8008"]
+    environment:
+      PORT: "8008"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      BUILD_URL: http://android-build:8005
+      ANDROID_RUNTIME_DATA_DIR: /data
+      ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS: ${ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS:-2}
+      ANDROID_RUNTIME_MAX_PER_USER: ${ANDROID_RUNTIME_MAX_PER_USER:-1}
+    volumes:
+      - android_runtime_data:/data
+    depends_on: [android-build]
+    stop_grace_period: 120s
+    restart: unless-stopped
+
+  # Local Windows/macOS and non-KVM Linux development mode. This is still a real Android Emulator,
+  # but QEMU uses software CPU emulation and can be substantially slower than KVM.
+  android-runtime-software:
+    build: ./android-runtime
+    profiles: ["android-runtime-software"]
+    expose: ["8008"]
+    shm_size: 2gb
+    environment:
+      PORT: "8008"
+      APP_ENV: development
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      BUILD_URL: http://android-build:8005
+      ANDROID_RUNTIME_DATA_DIR: /data
+      ANDROID_RUNTIME_ALLOW_SOFTWARE_ACCELERATION: "true"
+      ANDROID_RUNTIME_ACCELERATOR: software
+      ANDROID_RUNTIME_BOOT_TIMEOUT_SECONDS: ${ANDROID_RUNTIME_SOFTWARE_BOOT_TIMEOUT_SECONDS:-600}
+      ANDROID_RUNTIME_EMULATOR_MEMORY_MB: "1024"
+      ANDROID_RUNTIME_EMULATOR_CORES: "2"
+      ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS: "1"
+      ANDROID_RUNTIME_MAX_PER_USER: "1"
+    volumes:
+      - android_runtime_software_data:/data
+    networks:
+      default:
+        aliases:
+          - android-runtime
+    depends_on: [android-build]
+    stop_grace_period: 120s
+    restart: unless-stopped
+  preview:
+    build: ./preview
+    expose: ["8006"]
+    environment:
+      PORT: "8006"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      PROJECTS_URL: http://projects:8003
+      PREVIEW_DATABASE_PATH: /data/previews.sqlite3
+      PREVIEW_SESSION_TTL_SECONDS: ${PREVIEW_SESSION_TTL_SECONDS:-1800}
+      PREVIEW_MAX_ACTIVE_PER_USER: ${PREVIEW_MAX_ACTIVE_PER_USER:-3}
+      PREVIEW_POLL_INTERVAL_SECONDS: ${PREVIEW_POLL_INTERVAL_SECONDS:-2}
+      PREVIEW_ALLOWED_ORIGINS: ${PREVIEW_ALLOWED_ORIGINS:-*}
+    volumes:
+      - preview_data:/data
+    depends_on: [projects, identity]
+  admin:
+    build: ./admin
+    expose: ["8007"]
+    environment:
+      PORT: "8007"
+      APP_ENV: ${APP_ENV:-development}
+      ADMIN_DATABASE_PATH: /data/admin.sqlite3
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:-local-admin-internal-token-change-before-production}
+      IDENTITY_URL: http://identity:8001
+      PROJECTS_URL: http://projects:8003
+      BILLING_URL: http://billing:8004
+    volumes:
+      - admin_data:/data
+    depends_on: [identity, projects, billing]
+
+volumes:
+  admin_data:
+  billing_data:
+  preview_data:
+  identity_db_data:
+  identity_data:
+  projects_data:
+  orchestrator_data:
+  android_build_data:
+  android_runtime_data:
+  android_runtime_software_data:

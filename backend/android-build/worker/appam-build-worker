@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SOURCE_DIR=""
+OUTPUT_DIR=""
+VARIANT="debug"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --source) SOURCE_DIR="$2"; shift 2 ;;
+    --output) OUTPUT_DIR="$2"; shift 2 ;;
+    --variant) VARIANT="$2"; shift 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 64 ;;
+  esac
+done
+
+if [[ "$VARIANT" != "debug" ]]; then
+  echo "Only debug APK builds are enabled. Release signing is not configured." >&2
+  exit 64
+fi
+if [[ ! -d "$SOURCE_DIR" || ! -d "$(dirname "$OUTPUT_DIR")" ]]; then
+  echo "Source or output directory does not exist." >&2
+  exit 66
+fi
+if [[ ! -f "$SOURCE_DIR/settings.gradle" && ! -f "$SOURCE_DIR/settings.gradle.kts" ]]; then
+  echo "Missing root settings.gradle or settings.gradle.kts." >&2
+  exit 65
+fi
+if ! find "$SOURCE_DIR" -type f \( -name build.gradle -o -name build.gradle.kts \) -print -quit | grep -q .; then
+  echo "No Gradle build file was found." >&2
+  exit 65
+fi
+
+mkdir -p "$OUTPUT_DIR" "$GRADLE_USER_HOME" "$HOME"
+LOG_FILE="$OUTPUT_DIR/gradle.log"
+TASK="assembleDebug"
+set +e
+gradle --no-daemon --console=plain --max-workers=2 --stacktrace \
+  --project-dir "$SOURCE_DIR" "$TASK" 2>&1 | tee "$LOG_FILE"
+GRADLE_STATUS=$?
+set -e
+if [[ "$GRADLE_STATUS" -ne 0 ]]; then
+  echo "Gradle task $TASK failed with exit code $GRADLE_STATUS." >&2
+  exit "$GRADLE_STATUS"
+fi
+
+APK_COUNT="$(find "$SOURCE_DIR" -type f -path '*/build/outputs/apk/debug/*.apk' -size +0c | wc -l | tr -d ' ')"
+if [[ "$APK_COUNT" -eq 0 ]]; then
+  echo "Gradle completed but no debug APK was produced." >&2
+  exit 70
+fi
+if [[ "$APK_COUNT" -gt 1 ]]; then
+  echo "Build produced more than one APK; expected one application module." >&2
+  find "$SOURCE_DIR" -type f -path '*/build/outputs/apk/debug/*.apk' -size +0c >&2
+  exit 71
+fi
+
+APK="$(find "$SOURCE_DIR" -type f -path '*/build/outputs/apk/debug/*.apk' -size +0c | sort | head -n 1)"
+cp -- "$APK" "$OUTPUT_DIR/app-debug.apk"
+if ! unzip -t "$OUTPUT_DIR/app-debug.apk" >/dev/null; then
+  echo "The generated APK failed ZIP integrity validation." >&2
+  exit 72
+fi
+APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+if [[ ! -x "$APKSIGNER" ]] || ! "$APKSIGNER" verify --verbose "$OUTPUT_DIR/app-debug.apk"; then
+  echo "The generated APK is not correctly signed." >&2
+  exit 73
+fi
+APK_SHA256="$(sha256sum "$OUTPUT_DIR/app-debug.apk" | awk '{print $1}')"
+APK_BYTES="$(stat -c '%s' "$OUTPUT_DIR/app-debug.apk")"
+printf '{"status":"succeeded","artifact":"app-debug.apk","sha256":"%s","size_bytes":%s}\n' \
+  "$APK_SHA256" "$APK_BYTES" > "$OUTPUT_DIR/build-result.json"
+echo "APPAM_BUILD_SUCCESS artifact=app-debug.apk size_bytes=$APK_BYTES sha256=$APK_SHA256"

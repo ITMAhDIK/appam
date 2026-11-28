@@ -1,0 +1,464 @@
+name: Appam CI
+
+on:
+  # Feature branches are validated by their PR. This avoids two full workflows
+  # (push + pull_request) for every development commit.
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: appam-ci-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Validate HTML asset references and duplicate IDs
+        run: python scripts/validate_frontend.py
+      - name: Test public Pages API configuration
+        run: PYTHONPATH=scripts python -m unittest discover -s scripts/tests -p "test_configure_frontend_api.py"
+      - name: Validate Docker Compose configuration and migration dependency graph
+        run: docker compose -f backend/compose.yaml config --quiet
+      - name: Build production Orchestrator container
+        run: docker build -t appam-orchestrator:ci ./backend/orchestrator
+      - name: Check JavaScript syntax
+        run: node --check assets/js/deployment-config.js && node --check assets/js/config.js && node --check assets/js/auth.js && node --check assets/js/app.js && node --check assets/js/android-build-client.js && node --check assets/js/studio.js && node --check assets/js/billing.js && node --check assets/js/admin.js
+      - name: Verify Studio does not label design renderer as Android emulator
+        run: python scripts/validate_studio_runtime.py
+      - name: Test browser Identity session restoration and refresh rotation
+        run: node --test scripts/test_auth_client.test.cjs
+      - name: Test Billing browser session validation and Gateway-only requests
+        run: node --test scripts/test_billing_client.test.cjs
+      - name: Test Admin Identity session, role gate and Gateway Backend connection
+        run: node --test scripts/test_admin_client.test.cjs
+      - name: Test Studio authenticated Android Build button and APK integrity
+        run: node --test scripts/test_android_build_client.test.cjs
+      - name: Compile Python service modules
+        run: python -m compileall -q backend
+      - name: Install identity dependencies
+        run: pip install -r backend/identity/requirements.txt
+      - name: Run identity unit and integration tests
+        working-directory: backend/identity
+        run: PYTHONPATH=. pytest -q
+      - name: Install projects dependencies
+        run: pip install -r backend/projects/requirements.txt
+      - name: Run projects unit and integration tests
+        working-directory: backend/projects
+        run: PYTHONPATH=. pytest -q
+      - name: Install Android Build service dependencies
+        run: pip install -r backend/android-build/requirements.txt
+      - name: Run Android Build service tests
+        working-directory: backend/android-build
+        run: PYTHONPATH=. pytest -q
+      - name: Install Android Runtime service dependencies
+        run: pip install -r backend/android-runtime/requirements.txt
+      - name: Run Android Runtime API, ownership and touch validation tests
+        working-directory: backend/android-runtime
+        env:
+          PYTHONPATH: .
+        run: pytest -q
+      - name: Validate Android Runtime Kubernetes and Compose manifests
+        run: python scripts/validate_android_runtime_manifest.py
+      - name: Validate Android Runtime production delivery and local software mode
+        run: python scripts/validate_android_runtime_delivery.py
+      - name: Validate KVM node preparation shell script syntax
+        run: bash -n scripts/prepare_android_kvm_node.sh
+      - name: Install orchestrator dependencies
+        run: pip install -r backend/orchestrator/requirements.txt
+      - name: Run orchestrator and workspace integration tests
+        working-directory: backend/orchestrator
+        run: PYTHONPATH=. pytest -q
+
+  billing-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Identity, Billing and Gateway dependencies for signed-token proxy tests
+        run: pip install -r backend/identity/requirements.txt -r backend/billing/requirements.txt -r backend/gateway/requirements.txt
+      - name: Run Billing unit and payment integration tests
+        working-directory: backend/billing
+        env:
+          PYTHONPATH: .
+          APP_ENV: test
+        run: pytest -q
+      - name: Run Gateway routing policy tests
+        working-directory: backend/gateway
+        env:
+          PYTHONPATH: .
+          APP_ENV: test
+        run: pytest -q
+
+  admin-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Identity, Gateway and Admin dependencies for real admin-token integration tests
+        run: pip install -r backend/identity/requirements.txt -r backend/gateway/requirements.txt -r backend/admin/requirements.txt
+      - name: Run Admin API, security, model-routing, usage and Identity-Gateway integration tests
+        working-directory: backend/admin
+        env:
+          PYTHONPATH: .
+          APP_ENV: test
+        run: pytest -q
+
+  preview-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Preview Engine dependencies
+        run: pip install -r backend/preview/requirements.txt
+      - name: Run Preview Engine unit and API integration tests
+        working-directory: backend/preview
+        env:
+          PYTHONPATH: .
+          APP_ENV: test
+        run: pytest -q
+
+  # Native Emulator validation is explicitly deferred; the real Build API -> Kind Worker E2E runs below.
+  android-apk-integration:
+    if: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+      - name: Install Android SDK platform and build tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Set up Gradle 9.6.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+      - name: Build a real Kotlin Android APK in the isolated worker entrypoint
+        run: |
+          mkdir -p "$RUNNER_TEMP/appam-output" "$RUNNER_TEMP/gradle" "$RUNNER_TEMP/home"
+          GRADLE_USER_HOME="$RUNNER_TEMP/gradle" HOME="$RUNNER_TEMP/home" \
+            bash backend/android-build/worker/appam-build-worker \
+              --source backend/android-build/samples/minimal-kotlin \
+              --output "$RUNNER_TEMP/appam-output" \
+              --variant debug
+          test -s "$RUNNER_TEMP/appam-output/app-debug.apk"
+          unzip -t "$RUNNER_TEMP/appam-output/app-debug.apk"
+      - name: Enable KVM access for the isolated Runtime container
+        run: |
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          ls -l /dev/kvm
+      - name: Build the independent Android Build Service image
+        run: docker build --pull -t appam-android-build:ci ./backend/android-build
+      - name: Seed a CI-owned artifact in the real Build Service database
+        run: |
+          python -m pip install -r backend/android-build/requirements.txt
+          mkdir -p "$RUNNER_TEMP/android-build-data"
+          export ANDROID_BUILD_DATABASE_PATH="$RUNNER_TEMP/android-build-data/android-builds.sqlite3"
+          export ANDROID_BUILD_DATA_DIR="$RUNNER_TEMP/android-build-data/builds"
+          python scripts/seed_ci_runtime_build.py --apk "$RUNNER_TEMP/appam-output/app-debug.apk"
+          chmod -R 0777 "$RUNNER_TEMP/android-build-data"
+      - name: Start Build Service with the seeded APK artifact
+        env:
+          IDENTITY_JWT_SECRET: appam-android-runtime-ci-secret-not-for-production
+        run: |
+          docker run -d --name appam-android-build-ci \
+            -p 8005:8005 \
+            -e APP_ENV=test \
+            -e PORT=8005 \
+            -e IDENTITY_JWT_SECRET="$IDENTITY_JWT_SECRET" \
+            -e ANDROID_BUILD_DATABASE_PATH=/data/android-builds.sqlite3 \
+            -e ANDROID_BUILD_DATA_DIR=/data/builds \
+            -v "$RUNNER_TEMP/android-build-data:/data" \
+            appam-android-build:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8005/health >/tmp/appam-build-health.json; then
+              cat /tmp/appam-build-health.json
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              docker logs appam-android-build-ci
+              exit 1
+            fi
+            sleep 2
+          done
+      - name: Build the dedicated Android Runtime microservice image
+        run: docker build --pull -t appam-android-runtime:ci ./backend/android-runtime
+      - name: Start Android Runtime with KVM and the separate Build Service
+        env:
+          IDENTITY_JWT_SECRET: appam-android-runtime-ci-secret-not-for-production
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-runtime-data" "$RUNNER_TEMP/emulator-output"
+          docker run -d --name appam-android-runtime-ci \
+            --add-host host.docker.internal:host-gateway \
+            --device /dev/kvm:/dev/kvm \
+            --security-opt seccomp=unconfined \
+            --shm-size=2g \
+            -p 8008:8008 \
+            -e APP_ENV=test \
+            -e PORT=8008 \
+            -e IDENTITY_JWT_SECRET="$IDENTITY_JWT_SECRET" \
+            -e BUILD_URL=http://host.docker.internal:8005 \
+            -e ANDROID_RUNTIME_DATA_DIR=/data \
+            -e ANDROID_RUNTIME_BOOT_TIMEOUT_SECONDS=180 \
+            -v "$RUNNER_TEMP/android-runtime-data:/data" \
+            appam-android-runtime:ci
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8008/health >/tmp/appam-runtime-health.json; then
+              cat /tmp/appam-runtime-health.json
+              grep -q '"kvm":true' /tmp/appam-runtime-health.json
+              break
+            fi
+            if [ "$attempt" -eq 90 ]; then
+              docker logs appam-android-runtime-ci
+              exit 1
+            fi
+            sleep 5
+          done
+          grep -q '"android_emulator":true' /tmp/appam-runtime-health.json
+          grep -q '"apk_execution":true' /tmp/appam-runtime-health.json
+          grep -q '"screen_stream":true' /tmp/appam-runtime-health.json
+          grep -q '"touch_input":true' /tmp/appam-runtime-health.json
+      - name: Build the API Gateway microservice image
+        run: docker build --pull -t appam-gateway:ci ./backend/gateway
+      - name: Start API Gateway with the isolated Android Runtime route
+        run: |
+          docker run -d --name appam-gateway-ci \
+            --add-host host.docker.internal:host-gateway \
+            -p 8080:8080 \
+            -e APP_ENV=test \
+            -e ANDROID_RUNTIME_URL=http://host.docker.internal:8008 \
+            appam-gateway:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health >/tmp/appam-gateway-health.json; then
+              cat /tmp/appam-gateway-health.json
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              docker logs appam-gateway-ci
+              exit 1
+            fi
+            sleep 2
+          done
+      - name: Exercise owner-scoped Build artifact, Emulator launch, live frames and touch through Gateway
+        env:
+          IDENTITY_JWT_SECRET: appam-android-runtime-ci-secret-not-for-production
+        run: |
+          python -m pip install -r backend/android-runtime/requirements.txt
+          python scripts/android_runtime_e2e.py \
+            --build-id ci-runtime-build \
+            --project-id ci-runtime-project \
+            --base-url http://127.0.0.1:8080/api/runtime \
+            --screenshot "$RUNNER_TEMP/emulator-output/runtime-screen.jpg"
+      - name: Capture service logs and stop disposable Build and Runtime services
+        if: always()
+        run: |
+          docker logs appam-android-runtime-ci > "$RUNNER_TEMP/emulator-output/runtime-service.log" 2>&1 || true
+          docker logs appam-android-build-ci > "$RUNNER_TEMP/emulator-output/build-service.log" 2>&1 || true
+          docker logs appam-gateway-ci > "$RUNNER_TEMP/emulator-output/gateway.log" 2>&1 || true
+          docker rm -f appam-gateway-ci appam-android-runtime-ci appam-android-build-ci || true
+      - name: Upload real Android Runtime screenshot and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appam-android-runtime-e2e
+          path: |
+            ${{ runner.temp }}/emulator-output/**
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload generated debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: appam-android-build-smoke-test-apk
+          path: ${{ runner.temp }}/appam-output/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  infrastructure-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://appam_ci:appam_ci_password@127.0.0.1:5432/appam_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      S3_ENDPOINT_URL: http://127.0.0.1:9000
+      AWS_ACCESS_KEY_ID: appam-ci-access
+      AWS_SECRET_ACCESS_KEY: appam-ci-secret-key-for-ephemeral-tests
+      AWS_DEFAULT_REGION: us-east-1
+      S3_BUCKET_NAME: appam-ci-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start real PostgreSQL, Redis and MinIO containers
+        run: |
+          docker run -d --name appam-postgres -e POSTGRES_USER=appam_ci -e POSTGRES_PASSWORD=appam_ci_password -e POSTGRES_DB=appam_ci -p 5432:5432 postgres:16-alpine
+          docker run -d --name appam-redis -p 6379:6379 redis:7-alpine
+          docker run -d --name appam-minio -e MINIO_ROOT_USER=appam-ci-access -e MINIO_ROOT_PASSWORD=appam-ci-secret-key-for-ephemeral-tests -p 9000:9000 docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z server /data --console-address ":9001"
+      - name: Install infrastructure smoke-test clients
+        run: pip install -r backend/integration/requirements.txt
+      - name: Test PostgreSQL transactions, Redis TTL and S3 object lifecycle
+        run: python backend/integration/smoke_services.py
+      - name: Stop ephemeral infrastructure
+        if: always()
+        run: docker rm -f appam-postgres appam-redis appam-minio || true
+
+  free-provider-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Ollama's local OpenAI-compatible endpoint requires a non-empty API key,
+      # but intentionally ignores its value. This is not a production credential.
+      AI_BASE_URL: http://127.0.0.1:11434/v1
+      AI_API_KEY: ollama
+      AI_MODEL: qwen2.5:0.5b
+      AI_ALLOW_INSECURE_HTTP: "true"
+      AI_TIMEOUT_SECONDS: "180"
+      AI_MAX_TOKENS: "256"
+      AI_TEMPERATURE: "0.2"
+      APP_ENV: integration
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: "1025"
+      SMTP_FROM: "Appam CI <noreply@appam.invalid>"
+      SMTP_USE_TLS: "false"
+      MAILPIT_API_URL: http://127.0.0.1:8025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start free local AI and email sandbox APIs
+        run: |
+          docker run -d --name appam-ollama -p 11434:11434 ollama/ollama:latest
+          docker run -d --name appam-mailpit -p 1025:1025 -p 8025:8025 axllent/mailpit:latest
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && curl -fsS http://127.0.0.1:8025/api/v1/info >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          curl -fsS http://127.0.0.1:8025/api/v1/info >/dev/null
+      - name: Download the free Qwen 2.5 0.5B model
+        run: docker exec appam-ollama ollama pull qwen2.5:0.5b
+      - name: Install AI and Identity service dependencies
+        run: pip install -r backend/orchestrator/requirements.txt -r backend/identity/requirements.txt
+      - name: Call Appam AI adapter through Ollama's OpenAI-compatible API
+        run: python scripts/check_ai_provider.py
+      - name: Run the complete signup-email-OTP-verify-login flow through Mailpit
+        env:
+          PYTHONPATH: backend/identity
+        run: python scripts/smoke_otp_mailpit.py
+      - name: Stop ephemeral AI and email sandbox services
+        if: always()
+        run: docker rm -f appam-ollama appam-mailpit || true
+
+  kubernetes-worker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare shared-volume directory for the Kind node
+        run: mkdir -p /tmp/appam-kind-shared
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: appam-ci
+          config: backend/android-build/kubernetes/kind-ci.yaml
+          wait: 180s
+      - name: Build isolated Android Gradle worker image
+        run: docker build -t appam-android-builder:ci -f backend/android-build/worker/Dockerfile backend/android-build/worker
+      - name: Load worker image into the Kubernetes cluster
+        run: kind load docker-image appam-android-builder:ci --name appam-ci
+      - name: Create build namespace and RWX shared PVC
+        run: |
+          kubectl create namespace appam-builds
+          kubectl apply -f backend/android-build/kubernetes/kind-storage.yaml
+          kubectl wait --for=jsonpath='{.status.phase}'=Bound pvc/appam-android-build-data -n appam-builds --timeout=90s
+      - name: Install Android Build API, TestClient and Kubernetes dependencies
+        run: pip install -r backend/android-build/requirements.txt kubernetes==37.0.3
+      - name: Exercise real Build API -> Kind Job -> verified APK download
+        env:
+          PYTHONPATH: backend/android-build
+          APP_ENV: test
+          IDENTITY_JWT_SECRET: appam-kind-build-api-integration-secret-not-for-production
+          ANDROID_BUILD_DATABASE_PATH: ${{ runner.temp }}/kind-build-api.sqlite3
+          ANDROID_BUILD_DATA_DIR: /tmp/appam-kind-shared
+          APPAM_KIND_SHARED_DIR: /tmp/appam-kind-shared
+          ANDROID_BUILD_K8S_NAMESPACE: appam-builds
+          ANDROID_BUILD_PVC_NAME: appam-android-build-data
+          ANDROID_BUILD_TIMEOUT_SECONDS: "900"
+          ANDROID_BUILD_WORKER_IMAGE: appam-android-builder:ci
+          ANDROID_BUILD_IMAGE_PULL_POLICY: Never
+        run: python backend/android-build/scripts/kind_build_api_smoke.py
+      - name: Upload APK delivered by the Build API after Kubernetes Worker execution
+        uses: actions/upload-artifact@v4
+        with:
+          name: appam-build-api-kubernetes-e2e-apk
+          path: /tmp/appam-kind-shared/*/output/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  identity-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: appam_identity
+          POSTGRES_USER: appam_identity
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U appam_identity -d appam_identity"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      APP_ENV: test
+      IDENTITY_DATABASE_URL: postgresql://appam_identity:postgres@127.0.0.1:5432/appam_identity
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Identity dependencies including PostgreSQL driver
+        run: pip install -r backend/identity/requirements.txt
+      - name: Exercise signup, OTP, login, refresh rotation and password reset on PostgreSQL
+        working-directory: backend/identity
+        run: PYTHONPATH=. pytest -q tests/test_postgres_database.py

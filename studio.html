@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090d18">
+<title>Appam Studio</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet"><link rel="stylesheet" href="./assets/css/app.css"><link rel="stylesheet" href="./assets/css/studio.css">
+</head>
+<body class="studio-body">
+<header class="studio-topbar"><a class="brand" href="./index.html"><span class="brand-mark">A</span><span>appam</span></a><div class="project-heading"><span class="project-status"></span><div><b id="projectTitle">پروژه جدید</b><small>نسخه پیش‌نمایش · Android / Kotlin</small></div></div><div class="studio-top-actions"><button class="btn btn-outline" id="saveBtn" title="ثبت یک نسخه از فضای کاری">ثبت نسخه</button><button class="btn btn-outline" id="runEmulatorBtn" title="ساخت APK، نصب و اجرای واقعی روی Android Emulator">▶ Run</button><button class="btn btn-primary" id="buildBtn">ساخت APK <span>↓</span></button><button class="user-avatar" title="حساب کاربری">م</button></div></header>
+<div class="studio-shell">
+<aside class="files-panel panel">
+<div class="panel-head"><b>فایل‌های پروژه</b><button class="icon-button" title="گزینه‌ها">•••</button></div>
+<div class="project-root">⌄　 <b id="treeProjectName">my-android-app</b></div>
+<div class="file-tree"><p class="file-tree-empty">در حال بارگذاری فایل‌های Workspace…</p></div>
+<div class="file-info"><span>فایل انتخاب‌شده</span><b id="selectedFile">هیچ فایلی انتخاب نشده</b><small>فایل‌های واقعی پروژه</small></div>
+<div class="panel-foot"><span>● سرویس Workspace</span><span>آخرین نسخه</span></div>
+</aside>
+<main class="preview-panel panel">
+<div class="preview-head"><div><b>پیش‌نمایش طراحی</b><span class="preview-sub" id="previewModeDescription">رندر امن appam.preview.json · بدون اجرای APK</span></div><div class="preview-actions"><button class="device active" data-device="phone">▯ موبایل</button><button class="device" data-device="tablet">▭ تبلت</button><button class="icon-button" id="refreshPreview" title="تازه‌سازی طراحی">↻</button></div></div>
+<div class="runtime-switch" role="group" aria-label="نوع پیش‌نمایش"><button class="runtime-tab active" type="button" data-runtime-tab="design">پیش‌نمایش طراحی</button><button class="runtime-tab" type="button" data-runtime-tab="emulator" id="emulatorTab" disabled>Android Emulator · غیرفعال</button></div>
+<div id="emulatorUnavailable" class="emulator-unavailable" hidden><strong>Android Emulator فعلاً آماده اجرا نیست</strong><p>ساخت APK به‌تنهایی اجرای اپلیکیشن را ثابت نمی‌کند. اجرای واقعی به KVM، Android Emulator، ADB، استریم تصویر و ورودی لمسی نیاز دارد.</p><span id="emulatorCapabilityDetail">در حال بررسی قابلیت‌های سرور…</span><button id="retryEmulatorCapability" type="button">بررسی دوباره</button></div>
+<div class="preview-stage"><div class="preview-glow"></div><div id="runtimeViewport" class="runtime-viewport" hidden><canvas id="runtimeScreen" width="540" height="960" aria-label="صفحه زنده Android Emulator" tabindex="0"></canvas><div class="runtime-screen-footer"><span id="runtimeStreamStatus">در انتظار تصویر Emulator</span><button type="button" id="stopRuntimeBtn">توقف Emulator</button></div></div><div class="android-phone"><div class="android-camera"></div><div class="android-screen"><div class="android-status"><span>۹:۴۱</span><span>● ▰ ▴</span></div><iframe id="previewFrame" class="preview-frame" title="پیش‌نمایش زنده اپلیکیشن" sandbox="" referrerpolicy="no-referrer"></iframe><div class="android-nav"></div></div></div></div>
+<div class="preview-footer"><span><i id="previewStatusDot"></i> <b id="previewStatusText">اتصال پیش‌نمایش</b></span><span id="previewRevision">بدون نسخه متصل</span><span id="previewModeLabel">حالت طراحی · بدون اجرای APK</span></div>
+</main>
+<aside class="chat-panel panel">
+<div class="panel-head"><div class="assistant-title"><span class="assistant-mark">✦</span><div><b>دستیار Appam</b><small><i></i> آماده گفتگو</small></div></div><button class="icon-button" title="گفتگوی جدید" id="newChat">＋</button></div>
+<div class="chat-context"><span>پروژه فعال</span><b id="chatProjectName">پروژه جدید</b><small>مدل: انتخاب خودکار Appam</small><label class="conversation-label" for="conversationSelect">گفتگوهای ذخیره‌شده</label><select id="conversationSelect" aria-label="انتخاب گفتگوی ذخیره‌شده"><option value="">در حال بارگذاری گفتگوها…</option></select></div>
+<div class="chat-messages" id="chatMessages"><div class="message assistant"><span class="message-avatar">✦</span><div><small>دستیار Appam</small><p>درخواست تغییرت را بنویس. Studio آن را به Orchestrator می‌فرستد؛ فایل‌های Workspace خوانده می‌شوند و تغییرات فقط پس از تأیید QA ذخیره خواهند شد.</p></div></div></div>
+<div class="studio-chat-modes" role="group" aria-label="حالت دستیار"><button type="button" data-studio-mode="chat">گفتگو و پرسش</button><button type="button" data-studio-mode="edit" class="active">اعمال تغییر در پروژه</button></div>
+<div class="chat-suggestions"><button data-prompt="رنگ‌بندی اپلیکیشن را تغییر بده">🎨 تغییر ظاهر</button><button data-prompt="یک صفحه ورود به اپلیکیشن اضافه کن">🔐 افزودن ورود</button></div>
+<form class="chat-composer" id="chatForm"><textarea id="chatInput" rows="2" placeholder="تغییر موردنظرت را بنویس..." aria-label="پیام به دستیار"></textarea><div class="composer-bottom"><span>AI می‌تواند اشتباه کند؛ تغییرات مهم را بررسی کن.</span><button type="submit" aria-label="ارسال پیام">↑</button></div></form>
+</aside>
+<section class="terminal-panel panel"><div class="terminal-head"><div><b>ترمینال و گزارش ساخت</b><span class="terminal-tab active">Build Logs</span><span class="terminal-tab">Tests</span><button class="btn btn-outline" id="downloadBuild" hidden>دانلود APK ↓</button></div><button class="icon-button" id="clearLogs">پاک‌کردن</button></div><div class="terminal-content" id="terminalContent"><p><i>[Studio]</i> <span class="log-info">Appam Studio</span> منتظر اتصال واقعی Workspace و Preview Engine است.</p><p><i>[Build]</i> <span class="log-warn">WAIT</span> وضعیت ساخت پس از ثبت درخواست واقعی APK نمایش داده می‌شود.</p></div></section>
+</div>
+<div class="source-editor-backdrop" id="sourceEditorModal" hidden>
+ <section class="source-editor-panel" role="dialog" aria-modal="true" aria-labelledby="sourceEditorTitle">
+  <header><div><b id="sourceEditorTitle">ویرایش فایل</b><small id="sourceEditorPath"></small></div><button type="button" id="closeSourceEditor" aria-label="بستن">×</button></header>
+  <textarea id="sourceEditorContent" spellcheck="false" aria-label="محتوای فایل پروژه"></textarea>
+  <footer><span id="sourceEditorStatus">تغییرات پس از ذخیره در Workspace ثبت می‌شوند.</span><button type="button" id="saveSourceFile" class="btn btn-primary">ذخیره فایل و ثبت نسخه</button></footer>
+ </section>
+</div>
+<div class="studio-toast" id="studioToast"></div>
+<script src="./assets/js/deployment-config.js"></script>
+<script src="./assets/js/config.js"></script>
+<script src="./assets/js/auth.js"></script>
+<script src="./assets/js/android-build-client.js"></script>
+<script src="./assets/js/studio.js"></script>
+</body></html>

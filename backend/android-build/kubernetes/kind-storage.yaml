@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: appam-android-build-data
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: appam-kind-manual
+  hostPath:
+    path: /mnt/appam-kind-shared
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: appam-android-build-data
+  namespace: appam-builds
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: appam-kind-manual
+  resources:
+    requests:
+      storage: 10Gi
