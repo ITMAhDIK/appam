@@ -43,6 +43,8 @@ spec:
         - key: appam.io/kvm
           operator: Exists
           effect: NoSchedule
+      imagePullSecrets:
+        - name: appam-ghcr-pull
       containers:
         - name: android-runtime
           image: ghcr.io/itmahdik/appam-android-runtime:feat-appam-platform-foundation
