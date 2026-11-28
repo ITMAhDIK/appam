@@ -279,6 +279,14 @@ async def studio_chat(project_id: str, payload: StudioChatRequest,
     files = pipeline.get("files", [])
     if not files:
         raise HTTPException(502, "Developer Agent returned no project files.")
+    if any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("path"), str)
+        or not isinstance(item.get("content"), str)
+        or workspace_file_contains_secret(item["path"], item["content"])
+        for item in files
+    ):
+        raise HTTPException(502, "Developer Agent output contains a likely credential or private key; no files were saved.")
     if pipeline.get("agent_results", {}).get("qa", {}).get("approved") is not True:
         raise HTTPException(502, "QA Agent did not approve the generated workspace changes.")
     batch_id = "studio-" + str(uuid.uuid4())
