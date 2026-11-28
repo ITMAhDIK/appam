@@ -1,3 +1,4 @@
+import time
 import importlib
 import os
 import tempfile
@@ -189,21 +190,25 @@ def make_admin(identity):
 
 def test_verification_code_is_single_use_and_expires(client, monkeypatch):
     c, identity = client
-    session = signup_and_verify(c, "once@example.com")
-    challenge = c.post("/v1/auth/signup", json={
+    challenge_once = c.post("/v1/auth/signup", json={
+        "phone_or_email": "once@example.com", "password": "StrongPass123"
+    }).json()
+    verify_payload = {
+        "challenge_id": challenge_once["challenge_id"],
+        "code": challenge_once["development_verification_code"],
+    }
+    assert c.post("/v1/auth/verify", json=verify_payload).status_code == 200
+    assert c.post("/v1/auth/verify", json=verify_payload).status_code == 400
+
+    challenge_expired = c.post("/v1/auth/signup", json={
         "phone_or_email": "expired@example.com", "password": "StrongPass123"
     }).json()
     monkeypatch.setattr(identity, "now_ts", lambda: int(time.time()) + identity.OTP_TTL_SECONDS + 5)
     expired = c.post("/v1/auth/verify", json={
-        "challenge_id": challenge["challenge_id"],
-        "code": challenge["development_verification_code"],
+        "challenge_id": challenge_expired["challenge_id"],
+        "code": challenge_expired["development_verification_code"],
     })
     assert expired.status_code == 400
-    monkeypatch.undo()
-    replay = c.post("/v1/auth/verify", json={
-        "challenge_id": session["user"]["id"], "code": "000000"
-    })
-    assert replay.status_code == 400
 
 
 def test_access_token_rejects_expired_and_missing_subject(client):
