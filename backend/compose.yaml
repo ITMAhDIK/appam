@@ -168,6 +168,7 @@ services:
       ANDROID_RUNTIME_MAX_PER_USER: ${ANDROID_RUNTIME_MAX_PER_USER:-1}
     volumes:
       - android_runtime_data:/data
+    depends_on: [android-build]
     restart: unless-stopped
 
   preview:
