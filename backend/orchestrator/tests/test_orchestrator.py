@@ -49,7 +49,17 @@ def clients(tmp_path,monkeypatch):
         pipeline_calls.append(phase)
         if phase=="planning":
             files=[]
-            results={"product":"Mock product brief","architect":"Mock architecture","uiux":"Mock UX","_models":{"product":"test-model"}}
+            results={"product":{
+                "app_name":"خرج‌یار",
+                "summary":"مدیریت هزینه دانشجویان با بودجه هفتگی و گزارش مخارج.",
+                "target_users":["دانشجویان دارای بودجه محدود"],
+                "problem":"پیگیری هزینه‌های دانشجویی دشوار است.",
+                "solution":"ثبت سریع هزینه و نمایش مانده بودجه هفتگی.",
+                "mvp_features":[{"name":f"امکان {n}","description":f"شرح کاربرد {n}.","priority":"must"} for n in range(1,5)],
+                "user_stories":[{"role":"دانشجو","action":f"هزینه {n} را ثبت کنم","benefit":"بودجه‌ام را مدیریت کنم"} for n in range(1,4)],
+                "acceptance_criteria":[f"معیار تست {n}" for n in range(1,5)],
+                "assumptions":[],"open_questions":[]
+            },"architect":"Mock architecture","uiux":"Mock UX","_models":{"product":"test-model"}}
         else:
             files=mock_generated_files(project_name,idea,feedback)
             results={"developer":{"file_count":len(files)},"qa":{"approved":True,"findings":[]},"_models":{"developer":"test-model","qa":"test-model"}}
@@ -91,9 +101,10 @@ def test_approval_gate_applies_files_only_after_user_approval(clients):
     plan=response.json()["plan"]
     assert plan["state"]=="awaiting_approval" and len(plan["files"])==0
     assert response.json()["proposal"]["approval_required"] is True
+    assert response.json()["proposal"]["summary"] == response.json()["plan"]["agent_results"]["product"]["summary"]
     assert response.json()["proposal"]["external_ai_provider_configured"] is True
     assert response.json()["plan"]["provider_model"] == "test-model"
-    assert response.json()["plan"]["agent_results"]["product"] == "Mock product brief"
+    assert response.json()["plan"]["agent_results"]["product"]["app_name"] == "خرج‌یار"
     assert orchestrator._test_pipeline_calls == ["planning"]
     assert pc.get(f"/v1/projects/{pid}/files",headers=headers).json()["total"]==0
     applied=oc.post(f"/v1/plans/{plan['id']}/approve",headers=headers)
