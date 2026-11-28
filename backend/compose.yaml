@@ -87,7 +87,20 @@ services:
   billing:
     build: ./billing
     ports: ["8004:8004"]
-    environment: { PORT: "8004" }
+    environment:
+      PORT: "8004"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      BILLING_DATABASE_PATH: /data/billing.sqlite3
+      BILLING_ZARINPAL_MERCHANT_ID: ${BILLING_ZARINPAL_MERCHANT_ID:-}
+      BILLING_ZARINPAL_SANDBOX: ${BILLING_ZARINPAL_SANDBOX:-true}
+      BILLING_CALLBACK_URL: ${BILLING_CALLBACK_URL:-http://localhost:8080/api/billing/v1/payments/zarinpal/callback}
+      BILLING_MIN_TOPUP_RIAL: ${BILLING_MIN_TOPUP_RIAL:-100000}
+      BILLING_MAX_TOPUP_RIAL: ${BILLING_MAX_TOPUP_RIAL:-500000000}
+      BILLING_ORDER_TTL_SECONDS: ${BILLING_ORDER_TTL_SECONDS:-1800}
+    volumes:
+      - billing_data:/data
+    depends_on: [identity]
   android-build:
     build: ./android-build
     ports: ["8005:8005"]
@@ -123,6 +136,7 @@ services:
       - preview_data:/data
     depends_on: [projects, identity]
 volumes:
+  billing_data:
   preview_data:
   identity_data:
   projects_data:

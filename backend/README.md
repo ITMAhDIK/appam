@@ -23,7 +23,8 @@ Preview Engine: http://localhost:8006/health
 - **Orchestrator:** server-managed OpenAI-compatible provider adapter, approval-gated Product/Architect/UIUX planning, post-approval Developer/QA/Debugger/Release execution, owner-scoped plan history and idempotent workspace application. See `orchestrator/README.md`.
 - **Android Build:** authenticated build API, immutable workspace snapshot retrieval, isolated Kubernetes Gradle Jobs, resource limits, build logs/status, APK integrity checks and owner-scoped download. See `android-build/README.md`.
 - **Preview Engine:** owner-scoped live preview sessions, validated `appam.preview.json` rendering, responsive phone/tablet documents, automatic workspace-version synchronization over authenticated SSE, session expiry and a sandboxed Studio iframe. This is a declarative design preview, not a native Android emulator/runtime. See `preview/README.md`.
-- **Gateway and Billing:** Gateway proxies Preview Engine REST and SSE routes; other authenticated public service routes and billing/payment integrations remain outstanding.
+- **Billing:** server-side Zarinpal v4 payment creation and verification, Rial plan catalog, owner-scoped orders and subscriptions, wallet top-ups, wallet-paid subscriptions, idempotency and a transactional wallet ledger. Live merchant transactions and production financial compliance remain deployment tasks. See `billing/README.md`.
+- **Gateway:** allowlisted Billing REST/callback routes and Preview Engine REST/SSE proxying; other service routes remain disabled.
 
 ## Android Build
 

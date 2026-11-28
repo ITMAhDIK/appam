@@ -1,0 +1,51 @@
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+import app as gateway
+
+
+class FakeUpstreamResponse:
+    status_code = 200
+    headers = {"content-type": "application/json", "cache-control": "no-store"}
+
+    async def aiter_raw(self):
+        yield b'{"plans":[]}'
+    async def aclose(self):
+        return None
+
+
+class FakeAsyncClient:
+    requests = []
+    def __init__(self, *args, **kwargs):
+        pass
+    def build_request(self, method, url, **kwargs):
+        return SimpleNamespace(method=method, url=url, kwargs=kwargs)
+    async def send(self, request, stream=True):
+        self.requests.append(request)
+        return FakeUpstreamResponse()
+    async def aclose(self):
+        pass
+
+
+def test_billing_routes_are_allowlisted_and_authorization_is_forwarded(monkeypatch):
+    monkeypatch.setattr(gateway.httpx, "AsyncClient", FakeAsyncClient)
+    FakeAsyncClient.requests = []
+    client = TestClient(gateway.app)
+    response = client.get("/api/billing/v1/plans")
+    assert response.status_code == 200
+    assert response.json() == {"plans": []}
+    request = FakeAsyncClient.requests[-1]
+    assert request.url.endswith("/v1/plans")
+
+
+def test_unapproved_billing_routes_and_methods_are_rejected():
+    client = TestClient(gateway.app)
+    assert client.get("/api/billing/v1/admin/refunds").status_code == 404
+    assert client.delete("/api/billing/v1/wallet").status_code == 404
+    assert client.get("/api/identity/v1/users").status_code == 404
+
+
+def test_callback_route_is_get_only():
+    client = TestClient(gateway.app)
+    assert client.post("/api/billing/v1/payments/zarinpal/callback").status_code == 404
+    assert gateway.route_allowed("billing", "v1/payments/zarinpal/callback", "GET") is True

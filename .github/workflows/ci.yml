@@ -44,6 +44,29 @@ jobs:
         working-directory: backend/orchestrator
         run: PYTHONPATH=. pytest -q
 
+  billing-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Billing and Gateway dependencies
+        run: pip install -r backend/billing/requirements.txt -r backend/gateway/requirements.txt
+      - name: Run Billing unit and payment integration tests
+        working-directory: backend/billing
+        env:
+          PYTHONPATH: .
+          APP_ENV: test
+        run: pytest -q
+      - name: Run Gateway routing policy tests
+        working-directory: backend/gateway
+        env:
+          PYTHONPATH: .
+          APP_ENV: test
+        run: pytest -q
+
   preview-engine:
     runs-on: ubuntu-latest
     timeout-minutes: 10
