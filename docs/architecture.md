@@ -11,7 +11,7 @@ Appam is developed as independently deployable services with explicit ownership 
 ## Remaining service boundaries
 
 - **API Gateway:** public entry point, routing, request limits and cross-cutting policies.
-- **Managed AI Agent Provider:** server-side model selection and agent orchestration. The current built-in template agent is deterministic and is not a connected LLM.
+- **Managed AI Agent Provider:** Orchestrator uses a server-configured OpenAI-compatible chat-completions API. Product, Architect, UI/UX, Developer, QA, Debugger and Release agents can run sequentially, sharing prior outputs. Developer file manifests are validated and optional QA rejection blocks proposal creation. Missing provider credentials fail closed; users never supply API keys.
 - **Billing:** plans, orders, payments and entitlements.
 - **Android Build:** isolated Gradle build jobs, artifact storage and APK delivery.
 
@@ -19,7 +19,7 @@ Appam is developed as independently deployable services with explicit ownership 
 
 1. A user creates a project through Project & Workspace.
 2. Orchestrator verifies project ownership using the user's Identity access token.
-3. Orchestrator creates and persists a proposal plus generated file manifest. No workspace writes occur at this point.
+3. Orchestrator invokes the configured managed model and selected agent roles sequentially, validates Developer output (and QA approval when selected), then persists the proposal, role outputs and generated file manifest. No workspace writes occur at this point.
 4. The user explicitly approves the proposal.
 5. Orchestrator applies the complete file set through the workspace batch API.
 6. Project & Workspace applies all file upserts atomically and records one immutable version. The plan ID is the idempotency key for safe retries.
@@ -28,4 +28,4 @@ Appam is developed as independently deployable services with explicit ownership 
 
 ## Deployment constraints
 
-Local development uses separate SQLite volumes for Identity, Projects and Orchestrator. This is persistent single-instance storage, not a horizontally scalable production data tier. SMS/email OTP delivery, gateway routing, managed LLM provider, Studio integration and APK compilation remain unimplemented.
+Local development uses separate SQLite volumes for Identity, Projects and Orchestrator. This is persistent single-instance storage, not a horizontally scalable production data tier. SMS/email OTP delivery, gateway routing, Studio integration and APK compilation remain unimplemented. Managed AI requires server-side `AI_API_KEY` and `AI_MODEL` environment variables.
