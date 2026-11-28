@@ -51,9 +51,9 @@ assert "android-runtime" in software["networks"]["default"]["aliases"]
 assert services["gateway"]["environment"]["ANDROID_RUNTIME_URL"] == "http://android-runtime:8008"
 
 runtime_source = read("backend/android-runtime/app.py")
-assert "ANDROID_I_WANT_MY_TCG" in runtime_source
 assert 'if acceleration == "software"' in runtime_source
-assert 'emulator_env.pop("ANDROID_I_WANT_MY_TCG", None)' in runtime_source
+assert 'env["ANDROID_I_WANT_MY_TCG"] = "yes"' in runtime_source
+assert 'env.pop("ANDROID_I_WANT_MY_TCG", None)' in runtime_source
 
 production = read(".github/workflows/deploy-android-runtime-production.yml")
 assert "runtime-health.json" in production and '"kvm":true' in production
@@ -72,8 +72,8 @@ for token in (
 
 ci = read(".github/workflows/ci.yml")
 assert "cancel-in-progress: true" in ci
-assert "push:\n    branches: [main]" in ci
-assert "pull_request:\n    branches: [main]" in ci
+assert "push:\\n    branches: [main]" in ci
+assert "pull_request:\\n    branches: [main]" in ci
 
 pages = read(".github/workflows/pages.yml")
 assert "branches: [main]" in pages
