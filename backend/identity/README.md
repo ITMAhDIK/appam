@@ -3,6 +3,8 @@
 ## Implemented API
 - `POST /v1/auth/signup`: create an account and issue a one-time email/mobile verification challenge.
 - `POST /v1/auth/verify`: verify a challenge and return access/refresh tokens.
+- `POST /v1/auth/password-reset/request`: request a reset code without revealing whether an account exists.
+- `POST /v1/auth/password-reset/confirm`: consume a one-time reset code, update the Argon2id password hash and revoke all refresh sessions.
 - `POST /v1/auth/login`: sign in verified active accounts.
 - `POST /v1/auth/refresh`: atomically consume and rotate a refresh token; replay is rejected.
 - `POST /v1/auth/logout`: revoke a refresh token.
@@ -29,7 +31,10 @@ pytest -q
 - Argon2id password hashing.
 - Signed short-lived JWT access tokens with issuer, expiry, token type and JTI; authenticated requests also check current account active status and roles in the database.
 - Opaque 384-bit refresh tokens stored only as SHA-256 digests; refresh consumption is serialized in SQLite to prevent concurrent reuse.
-- OTP digests, expiry, one-time consumption and five-attempt limit; verification consumption is serialized.
+- OTP digests use server-side HMAC pepper, expiry, one-time consumption and five-attempt limit; verification consumption is serialized.
+- Kavenegar SMS and SMTP email delivery adapters use server-side environment secrets; production fails closed if the selected delivery channel is not configured.
+- Password reset uses an enumeration-safe request response, resend cooldown, five-attempt limit, HMAC-protected challenge, one-time consumption and refresh-session revocation.
+- SQLite uses WAL mode, FULL synchronous durability and busy timeout for the single-node deployment profile.
 - Login failure throttling per normalized contact.
 - Default user role; administrator-only role and account status management.
 - Self-deactivation and self-removal of admin role are blocked; unknown roles/users are rejected.
@@ -45,8 +50,13 @@ The script requires console access and deliberately does not expose a public fir
 ## Completion status and production blockers
 
 The core local Identity API is implemented and covered by unit/API tests. It is **not yet production-complete**:
-- Real SMS/email OTP delivery and resend cooldowns are not configured. Development OTP is returned only outside production; in production, users cannot complete signup until a delivery provider is connected.
+- Configure `KAVENEGAR_API_KEY` (and optionally `KAVENEGAR_OTP_TEMPLATE`) for SMS, or `SMTP_HOST`, `SMTP_FROM`, and optional SMTP credentials for email. The adapter and failure paths are tested, but a live delivery has not been validated until real deployment credentials are supplied.
+- A dedicated signup OTP resend endpoint and production Redis-backed distributed throttling remain outstanding.
 - Password reset/change, MFA, device/session management, audit events and account deletion are not implemented.
-- SQLite and local throttling are single-instance development adapters; migrate to PostgreSQL/Alembic and Redis before horizontal scaling.
+- SQLite WAL is durable for a single-node deployment only; migrate to PostgreSQL/Alembic and Redis before horizontal scaling.
 - HS256 shared-secret validation is transitional; migrate to asymmetric signing/JWKS and revocation-aware internal identity checks.
 - Gateway routing, browser session/CSRF strategy and secret-manager integration remain outstanding.
+
+## OTP configuration
+
+Set `IDENTITY_OTP_PEPPER` to an independent random secret. For SMS, set `KAVENEGAR_API_KEY`; optionally set `KAVENEGAR_OTP_TEMPLATE` for the Verify Lookup endpoint. For email, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, and optionally `SMTP_USERNAME` / `SMTP_PASSWORD`. Never commit these values. Password reset is available through the two `/v1/auth/password-reset/*` endpoints.
