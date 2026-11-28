@@ -401,10 +401,22 @@ def list_users(_admin: dict = Depends(require_admin), limit: int = 50, offset: i
         raise HTTPException(status_code=400, detail="Invalid pagination.")
     with db() as conn:
         rows = conn.execute(
-            "SELECT id,contact,contact_type,is_verified,is_active,created_at FROM users ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            """SELECT u.id,u.contact,u.contact_type,u.is_verified,u.is_active,u.created_at,
+                      COALESCE(GROUP_CONCAT(r.name), '') AS roles_csv
+               FROM users u
+               LEFT JOIN user_roles ur ON ur.user_id=u.id
+               LEFT JOIN roles r ON r.id=ur.role_id
+               GROUP BY u.id
+               ORDER BY u.created_at DESC LIMIT ? OFFSET ?""",
             (limit, offset),
         ).fetchall()
-        return {"items":[dict(r) for r in rows], "limit":limit, "offset":offset}
+        total = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["roles"] = [role for role in item.pop("roles_csv").split(",") if role]
+            items.append(item)
+        return {"items":items, "total":total, "limit":limit, "offset":offset}
 
 
 @app.put("/v1/users/{user_id}/role")

@@ -14,10 +14,11 @@ ROUTES={
  "projects":os.getenv("PROJECTS_URL","http://projects:8003"),
  "billing":os.getenv("BILLING_URL","http://billing:8004"),
  "build":os.getenv("BUILD_URL","http://android-build:8005"),
- "preview":os.getenv("PREVIEW_URL","http://preview:8006")}
+ "preview":os.getenv("PREVIEW_URL","http://preview:8006"),
+ "admin":os.getenv("ADMIN_URL","http://admin:8007")}
 origins=[x.strip() for x in os.getenv("GATEWAY_ALLOWED_ORIGINS","*").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,
- allow_methods=["GET","POST","DELETE","OPTIONS"],
+ allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
  allow_headers=["Authorization","Content-Type","If-None-Match"])
 
 def route_allowed(service:str,path:str,method:str)->bool:
@@ -25,6 +26,20 @@ def route_allowed(service:str,path:str,method:str)->bool:
  if any(part in ("",".","..") for part in parts): return False
  if service=="preview":
   return method in ("GET","POST","DELETE") and (path=="health" or parts[:2]==["v1","previews"])
+ if service=="admin":
+  if path=="health" or path in {"v1/overview","v1/users","v1/projects","v1/models","v1/pricing","v1/usage","v1/audit"}:
+   return method=="GET"
+  if len(parts)==4 and parts[:2]==["v1","users"] and re.fullmatch(r"[A-Za-z0-9_-]{1,80}",parts[2]):
+   return (method=="PATCH" and parts[3]=="status") or (method=="PUT" and parts[3]=="role")
+  if len(parts)==5 and parts[:2]==["v1","users"] and parts[3]=="role":
+   return method=="DELETE" and re.fullmatch(r"[A-Za-z0-9_-]{1,80}",parts[2]) is not None
+  if len(parts)==3 and parts[:2]==["v1","models"]:
+   return method=="PUT" and re.fullmatch(r"[A-Za-z0-9_-]{1,40}",parts[2]) is not None
+  if len(parts)==4 and parts[:2]==["v1","models"] and parts[3]=="status":
+   return method=="PATCH" and re.fullmatch(r"[A-Za-z0-9_-]{1,40}",parts[2]) is not None
+  if len(parts)==3 and parts[:2]==["v1","pricing"]:
+   return method=="PUT" and re.fullmatch(r"[A-Za-z0-9_-]{1,80}",parts[2]) is not None
+  return False
  if service=="billing":
   if path=="health": return method=="GET"
   if path in {"v1/plans","v1/subscriptions/me","v1/wallet","v1/wallet/transactions",

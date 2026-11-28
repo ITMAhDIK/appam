@@ -20,7 +20,7 @@ jobs:
       - name: Validate HTML asset references and duplicate IDs
         run: python scripts/validate_frontend.py
       - name: Check JavaScript syntax
-        run: node --check assets/js/app.js && node --check assets/js/studio.js && node --check assets/js/billing.js
+        run: node --check assets/js/app.js && node --check assets/js/studio.js && node --check assets/js/billing.js && node --check assets/js/admin.js
       - name: Compile Python service modules
         run: python -m compileall -q backend
       - name: Install identity dependencies
@@ -62,6 +62,23 @@ jobs:
         run: pytest -q
       - name: Run Gateway routing policy tests
         working-directory: backend/gateway
+        env:
+          PYTHONPATH: .
+          APP_ENV: test
+        run: pytest -q
+
+  admin-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Admin service dependencies
+        run: pip install -r backend/admin/requirements.txt
+      - name: Run Admin API, security, model-routing and usage tests
+        working-directory: backend/admin
         env:
           PYTHONPATH: .
           APP_ENV: test

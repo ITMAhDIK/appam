@@ -69,6 +69,8 @@ async def test_agent_pipeline_runs_roles_in_order_and_passes_context(monkeypatch
     assert result["provider_model"] == "integration-test-model"
     assert result["agent_results"]["qa"]["approved"] is True
     assert len(result["files"]) == 2
+    assert len(result["usage_records"]) == 5
+    assert all(item["usage_source"] == "estimated" for item in result["usage_records"])
 
 
 @pytest.mark.asyncio
@@ -109,3 +111,53 @@ def test_provider_configuration_fails_closed(monkeypatch):
     monkeypatch.delenv("AI_MODEL", raising=False)
     with pytest.raises(ai_engine.AIConfigurationError, match="AI_API_KEY"):
         ai_engine._settings()
+
+
+
+@pytest.mark.asyncio
+async def test_admin_model_override_and_provider_usage_are_used(monkeypatch):
+    monkeypatch.setenv("AI_API_KEY", "private-provider-key")
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    monkeypatch.setenv("AI_BASE_URL", "https://provider.example/v1")
+    monkeypatch.setenv("ADMIN_URL", "http://admin:8007")
+    monkeypatch.setenv("ADMIN_INTERNAL_TOKEN", "private-admin-internal-token")
+    captured = {}
+
+    class AdminResponse:
+        status_code = 200
+        def json(self):
+            return {"configured": True, "provider": "openai-compatible",
+                    "model_name": "managed-product-model"}
+
+    class ProviderResponse:
+        status_code = 200
+        def json(self):
+            return {"choices": [{"message": {"content": "managed answer"}}],
+                    "usage": {"prompt_tokens": 17, "completion_tokens": 9, "total_tokens": 26}}
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return None
+        async def get(self, url, headers):
+            captured["admin_url"] = url
+            captured["internal_token"] = headers["X-Appam-Internal-Token"]
+            return AdminResponse()
+        async def post(self, url, headers, json):
+            captured["provider_url"] = url
+            captured["payload"] = json
+            return ProviderResponse()
+
+    monkeypatch.setattr(ai_engine.httpx, "AsyncClient", Client)
+    result = await ai_engine.call_model(
+        system_prompt="system", user_prompt="some input", agent_role="product"
+    )
+    text, model = result
+    assert text == "managed answer"
+    assert model == "managed-product-model"
+    assert captured["payload"]["model"] == "managed-product-model"
+    assert captured["internal_token"] == "private-admin-internal-token"
+    assert result.usage == {"prompt_tokens": 17, "completion_tokens": 9, "total_tokens": 26}

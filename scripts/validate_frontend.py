@@ -25,7 +25,7 @@ class DocumentCheck(HTMLParser):
                 self.assets.append(value[2:])
 
 errors = []
-for page in ["index.html", "studio.html", "billing.html"]:
+for page in ["index.html", "studio.html", "billing.html", "admin.html"]:
     parser = DocumentCheck()
     parser.feed((ROOT / page).read_text(encoding="utf-8"))
     if not parser.rtl:
@@ -38,4 +38,4 @@ for page in ["index.html", "studio.html", "billing.html"]:
 if errors:
     print("\\n".join(errors))
     sys.exit(1)
-print("Frontend validation passed for landing page and Studio.")
+print("Frontend validation passed for landing page, Studio, Billing and Admin.")

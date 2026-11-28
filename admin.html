@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090d18"><title>پنل مدیریت | Appam</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./assets/css/admin.css">
+</head>
+<body>
+<div class="admin-shell">
+<aside class="sidebar">
+<a class="brand" href="./index.html"><span class="brand-mark">A</span><span>appam <small>CONTROL ROOM</small></span></a>
+<div class="admin-profile"><span class="avatar">A</span><div><b>مدیریت پلتفرم</b><small>Administrator</small></div></div>
+<nav id="adminNav">
+<button class="active" data-tab="overview">نمای کلی</button>
+<button data-tab="users">کاربران</button>
+<button data-tab="models">مدل‌های هوش مصنوعی</button>
+<button data-tab="pricing">قیمت‌گذاری</button>
+<button data-tab="usage">مصرف API</button>
+<button data-tab="projects">پروژه‌ها</button>
+<button data-tab="audit">گزارش فعالیت</button>
+</nav>
+<a class="back-link" href="./index.html">← بازگشت به Appam</a>
+</aside>
+<main class="workspace">
+<header class="topline"><div><span class="eyebrow">APPAM / ADMINISTRATION</span><h1 id="pageTitle">نمای کلی پلتفرم</h1></div>
+<div class="top-actions"><span class="secure-state">● دسترسی محافظت‌شده</span><button id="refreshBtn" class="btn btn-outline">به‌روزرسانی</button></div></header>
+<div id="authGate" class="auth-gate">
+<div class="gate-icon">⌑</div><h2>ورود مدیر لازم است</h2>
+<p>برای دسترسی به اطلاعات مدیریتی، توکن معتبر Identity متعلق به حساب دارای نقش Admin را وارد کن.</p>
+<label for="accessToken">Identity access token</label>
+<input id="accessToken" type="password" autocomplete="off" placeholder="توکن دسترسی">
+<button id="connectBtn" class="btn btn-primary">اتصال به پنل</button>
+<small>توکن فقط در حافظه نشست مرورگر نگهداری می‌شود. مجوز مدیر در هر درخواست مجدداً از Identity بررسی خواهد شد.</small>
+</div>
+<div id="adminApp" class="hidden">
+<div id="alert" class="alert hidden" role="status"></div>
+<section class="panel-section active" data-panel="overview">
+<div class="stat-grid" id="overviewStats"></div>
+<div class="panel-card"><div class="panel-heading"><div><h2>وضعیت سرویس‌ها</h2><p>آمار تجمیعی از سرویس‌های متصل</p></div><span class="live-pill">LIVE DATA</span></div><div id="overviewNotes" class="empty-state">در حال دریافت اطلاعات…</div></div>
+</section>
+<section class="panel-section" data-panel="users">
+<div class="panel-card"><div class="panel-heading"><div><h2>مدیریت کاربران</h2><p>وضعیت حساب و نقش دسترسی کاربران</p></div><button class="btn btn-outline" data-reload="users">بارگذاری مجدد</button></div>
+<div class="table-wrap"><table><thead><tr><th>شناسه</th><th>شناسه تماس</th><th>تأیید</th><th>وضعیت</th><th>نقش‌ها</th><th>ایجاد</th><th>عملیات</th></tr></thead><tbody id="usersRows"></tbody></table></div></div>
+</section>
+<section class="panel-section" data-panel="models">
+<div class="panel-card"><div class="panel-heading"><div><h2>مدیریت مدل‌ها</h2><p>مدل منتخب برای هر Agent؛ کلید API روی سرور باقی می‌ماند</p></div></div>
+<form id="modelForm" class="form-grid">
+<label>نقش Agent<select id="modelRole"><option value="default">پیش‌فرض</option><option value="product">Product</option><option value="architect">Architect</option><option value="uiux">UI/UX</option><option value="developer">Developer</option><option value="qa">QA</option><option value="debugger">Debugger</option><option value="release">Release</option></select></label>
+<label>نام مدل<input id="modelName" required pattern="[A-Za-z0-9._:/-]+" placeholder="gpt-4.1-mini"></label>
+<label>هزینه ورودی (دلار / ۱M توکن)<input id="inputRate" type="number" min="0" step="0.0001" value="0"></label>
+<label>هزینه خروجی (دلار / ۱M توکن)<input id="outputRate" type="number" min="0" step="0.0001" value="0"></label>
+<label class="check-label"><input id="modelEnabled" type="checkbox" checked> فعال باشد</label><button class="btn btn-primary" type="submit">ذخیره مدل</button>
+</form>
+<div class="table-wrap"><table><thead><tr><th>نقش</th><th>مدل</th><th>هزینه ورودی</th><th>هزینه خروجی</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody id="modelsRows"></tbody></table></div>
+</div></section>
+<section class="panel-section" data-panel="pricing">
+<div class="panel-card"><div class="panel-heading"><div><h2>تعرفه‌ها و قیمت‌ها</h2><p>مبالغ به ریال ذخیره می‌شوند؛ مبلغ تومان معادل تقسیم بر ۱۰ است</p></div></div><div id="pricingCards" class="pricing-grid"></div></div>
+</section>
+<section class="panel-section" data-panel="usage">
+<div class="panel-card"><div class="panel-heading"><div><h2>مصرف API</h2><p>تعداد توکن، فراخوانی و برآورد هزینه ارائه‌دهنده</p></div><button class="btn btn-outline" data-reload="usage">بارگذاری مجدد</button></div>
+<div id="usageTotals" class="stat-grid compact"></div><div class="table-wrap"><table><thead><tr><th>زمان</th><th>کاربر</th><th>پروژه</th><th>Agent</th><th>مدل</th><th>ورودی</th><th>خروجی</th><th>هزینه (µUSD)</th><th>منبع</th></tr></thead><tbody id="usageRows"></tbody></table></div></div>
+</section>
+<section class="panel-section" data-panel="projects">
+<div class="panel-card"><div class="panel-heading"><div><h2>پروژه‌های کاربران</h2><p>نمای کلی فضای کاری و آخرین تغییرات پروژه‌ها</p></div><button class="btn btn-outline" data-reload="projects">بارگذاری مجدد</button></div>
+<div class="table-wrap"><table><thead><tr><th>پروژه</th><th>مالک</th><th>پلتفرم</th><th>فایل‌ها</th><th>نسخه‌ها</th><th>آخرین تغییر</th></tr></thead><tbody id="projectsRows"></tbody></table></div></div>
+</section>
+<section class="panel-section" data-panel="audit">
+<div class="panel-card"><div class="panel-heading"><div><h2>گزارش فعالیت مدیران</h2><p>ثبت تغییرات کاربران، مدل‌ها و تعرفه‌ها</p></div><button class="btn btn-outline" data-reload="audit">بارگذاری مجدد</button></div>
+<div class="table-wrap"><table><thead><tr><th>زمان</th><th>مدیر</th><th>عملیات</th><th>هدف</th><th>جزئیات</th></tr></thead><tbody id="auditRows"></tbody></table></div></div>
+</section>
+</div>
+</main>
+</div>
+<script src="./assets/js/admin.js"></script>
+</body></html>

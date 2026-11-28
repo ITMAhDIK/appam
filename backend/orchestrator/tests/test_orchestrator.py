@@ -179,3 +179,41 @@ def test_failed_revision_generation_restores_previous_approval_state(clients,mon
     assert current["state"]=="awaiting_approval"
     assert current["revision"]==1
     assert pc.get(f"/v1/projects/{pid}/files",headers=headers).json()["total"]==0
+
+
+
+@pytest.mark.asyncio
+async def test_usage_metering_posts_user_project_and_plan_context(monkeypatch):
+    monkeypatch.setattr(orchestrator, "ADMIN_URL", "http://admin:8007")
+    monkeypatch.setattr(orchestrator, "ADMIN_INTERNAL_TOKEN", "internal-token-for-admin-service")
+    sent = []
+
+    class FakeClient:
+        def __init__(self, base_url, timeout):
+            assert base_url == "http://admin:8007"
+            assert timeout == 3.0
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return None
+        async def post(self, path, headers, json):
+            sent.append((path, headers, json))
+            return type("Response", (), {"status_code": 202})()
+
+    monkeypatch.setattr(orchestrator.httpx, "AsyncClient", FakeClient)
+    await orchestrator.publish_usage_records({
+        "usage_records": [{
+            "event_id": "meter-event-00000001", "role": "developer",
+            "model_name": "managed-model", "prompt_tokens": 100,
+            "completion_tokens": 25, "total_tokens": 125,
+            "usage_source": "provider",
+        }]
+    }, user_id="user-1", project_id="project-1", plan_id="plan-1")
+    assert len(sent) == 1
+    path, headers, payload = sent[0]
+    assert path == "/internal/usage"
+    assert headers["X-Appam-Internal-Token"] == "internal-token-for-admin-service"
+    assert payload["user_id"] == "user-1"
+    assert payload["project_id"] == "project-1"
+    assert payload["plan_id"] == "plan-1"
+    assert payload["total_tokens"] == 125

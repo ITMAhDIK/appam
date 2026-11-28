@@ -140,7 +140,13 @@ def test_admin_role_management(client):
     assert c.get("/v1/users",headers=headers).status_code == 200
     assigned=c.put(f"/v1/users/{user_id}/role",headers=headers,json={"role":"admin"})
     assert assigned.status_code == 200
-    assert c.get("/v1/users",headers={"Authorization":"Bearer "+session["access_token"]}).status_code == 200
+    as_admin=c.get("/v1/users",headers={"Authorization":"Bearer "+session["access_token"]})
+    assert as_admin.status_code == 200
+    current=next(item for item in as_admin.json()["items"] if item["id"]==user_id)
+    assert "admin" in current["roles"]
+    assert c.delete(f"/v1/users/{user_id}/role/admin",headers=headers).status_code == 200
+    demoted=c.get("/v1/users",headers={"Authorization":"Bearer "+session["access_token"]})
+    assert demoted.status_code == 403
 
 
 def test_persian_mobile_normalization(client):

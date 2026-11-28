@@ -50,3 +50,25 @@ def test_callback_route_is_get_only():
     client = TestClient(gateway.app)
     assert client.post("/api/billing/v1/payments/zarinpal/callback").status_code == 404
     assert gateway.route_allowed("billing", "v1/payments/zarinpal/callback", "GET") is True
+
+
+
+def test_admin_routes_are_allowlisted_and_forward_authorization(monkeypatch):
+    monkeypatch.setattr(gateway.httpx, "AsyncClient", FakeAsyncClient)
+    FakeAsyncClient.requests = []
+    client = TestClient(gateway.app)
+    response = client.get("/api/admin/v1/overview",
+                          headers={"Authorization": "Bearer admin-access-token"})
+    assert response.status_code == 200
+    request = FakeAsyncClient.requests[-1]
+    assert request.url.endswith("/v1/overview")
+    assert request.kwargs["headers"]["authorization"] == "Bearer admin-access-token"
+
+
+def test_admin_write_routes_are_allowlisted_but_internal_api_is_not():
+    assert gateway.route_allowed("admin", "v1/models/product", "PUT") is True
+    assert gateway.route_allowed("admin", "v1/models/product/status", "PATCH") is True
+    assert gateway.route_allowed("admin", "v1/users/u-123/status", "PATCH") is True
+    assert gateway.route_allowed("admin", "v1/pricing/pro-monthly", "PUT") is True
+    assert gateway.route_allowed("admin", "internal/models/product", "GET") is False
+    assert gateway.route_allowed("admin", "v1/models/product/unknown", "DELETE") is False

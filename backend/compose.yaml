@@ -9,8 +9,9 @@ services:
       BILLING_URL: http://billing:8004
       BUILD_URL: http://android-build:8005
       PREVIEW_URL: http://preview:8006
+      ADMIN_URL: http://admin:8007
       GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-*}
-    depends_on: [identity, orchestrator, projects, billing, android-build, preview]
+    depends_on: [identity, orchestrator, projects, billing, android-build, preview, admin]
   identity:
     build: ./identity
     ports: ["8001:8001"]
@@ -52,6 +53,8 @@ services:
       PORT: "8002"
       APP_ENV: ${APP_ENV:-development}
       IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:-local-admin-internal-token-change-before-production}
+      ADMIN_URL: http://admin:8007
       ORCHESTRATOR_DATABASE_PATH: /data/orchestrator.sqlite3
       PROJECTS_URL: http://projects:8003
       AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
@@ -77,6 +80,7 @@ services:
       PORT: "8003"
       APP_ENV: ${APP_ENV:-development}
       IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:-local-admin-internal-token-change-before-production}
       PROJECTS_DATABASE_PATH: /data/projects.sqlite3
       PROJECTS_MAX_FILE_BYTES: ${PROJECTS_MAX_FILE_BYTES:-1048576}
       PROJECTS_MAX_SNAPSHOT_BYTES: ${PROJECTS_MAX_SNAPSHOT_BYTES:-10485760}
@@ -91,6 +95,7 @@ services:
       PORT: "8004"
       APP_ENV: ${APP_ENV:-development}
       IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:-local-admin-internal-token-change-before-production}
       BILLING_DATABASE_PATH: /data/billing.sqlite3
       BILLING_ZARINPAL_MERCHANT_ID: ${BILLING_ZARINPAL_MERCHANT_ID:-}
       BILLING_ZARINPAL_SANDBOX: ${BILLING_ZARINPAL_SANDBOX:-true}
@@ -136,7 +141,23 @@ services:
     volumes:
       - preview_data:/data
     depends_on: [projects, identity]
+  admin:
+    build: ./admin
+    expose: ["8007"]
+    environment:
+      PORT: "8007"
+      APP_ENV: ${APP_ENV:-development}
+      ADMIN_DATABASE_PATH: /data/admin.sqlite3
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:-local-admin-internal-token-change-before-production}
+      IDENTITY_URL: http://identity:8001
+      PROJECTS_URL: http://projects:8003
+      BILLING_URL: http://billing:8004
+    volumes:
+      - admin_data:/data
+    depends_on: [identity, projects, billing]
+
 volumes:
+  admin_data:
   billing_data:
   preview_data:
   identity_data:

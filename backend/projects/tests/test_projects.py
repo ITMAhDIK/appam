@@ -170,3 +170,23 @@ def test_workspace_batch_rejects_reused_key_with_different_message(client):
     changed = {**first, "message": "second"}
     assert client.put(f"/v1/projects/{project_id}/workspace/batch",
                       headers=headers, json=changed).status_code == 409
+
+
+
+def test_admin_project_inventory_requires_internal_token_and_is_paginated(client, monkeypatch):
+    monkeypatch.setattr(projects, "ADMIN_INTERNAL_TOKEN", "admin-projects-internal-token")
+    owner = auth()
+    project_a = create(client, owner, "Admin inventory A")
+    project_b = create(client, owner, "Admin inventory B")
+    path = f"/internal/admin/projects?limit=1&offset=0"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers={
+        "X-Appam-Internal-Token": "wrong-token"
+    }).status_code == 401
+    result = client.get(path, headers={
+        "X-Appam-Internal-Token": "admin-projects-internal-token"
+    })
+    assert result.status_code == 200
+    assert result.json()["total"] == 2
+    assert len(result.json()["items"]) == 1
+    assert result.json()["items"][0]["id"] in {project_a, project_b}

@@ -275,3 +275,30 @@ def test_unconfigured_provider_fails_closed(client, monkeypatch):
     billing.app.dependency_overrides.pop(billing.get_payment_provider, None)
     response = checkout(c)
     assert response.status_code == 503
+
+
+
+def test_admin_can_update_plan_price_only_with_internal_token(client, monkeypatch):
+    c, _ = client
+    monkeypatch.setattr(billing, "ADMIN_INTERNAL_TOKEN", "billing-admin-internal-token")
+    headers = {"X-Appam-Internal-Token": "billing-admin-internal-token"}
+    assert c.get("/internal/plans").status_code == 401
+    before = c.get("/v1/plans").json()["plans"]
+    monthly = next(item for item in before if item["id"] == "pro-monthly")
+    changed = c.put("/internal/plans/pro-monthly", headers=headers, json={
+        "name": "Pro ماهانه به‌روزشده",
+        "amount_rial": 9_100_000,
+        "duration_days": 31,
+        "is_active": True,
+    })
+    assert changed.status_code == 200
+    assert changed.json()["plan"]["amount_rial"] == 9_100_000
+    assert c.get("/v1/plans").json()["plans"][0]["amount_rial"] in (9_100_000, monthly["amount_rial"])
+    assert c.put("/internal/plans/pro-monthly", headers=headers, json={
+        "name": "Bad price", "amount_rial": -1, "duration_days": 30,
+        "is_active": True,
+    }).status_code == 422
+    assert c.put("/internal/plans/no-such-plan", headers=headers, json={
+        "name": "Unknown", "amount_rial": 1_000, "duration_days": 1,
+        "is_active": True,
+    }).status_code == 404

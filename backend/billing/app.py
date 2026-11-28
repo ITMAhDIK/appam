@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hmac
 import os
 import re
 import sqlite3
@@ -33,6 +34,11 @@ ZARINPAL_SANDBOX = os.getenv("BILLING_ZARINPAL_SANDBOX", "true").lower() in ("1"
 MIN_WALLET_TOPUP_RIAL = int(os.getenv("BILLING_MIN_TOPUP_RIAL", "100000"))
 MAX_WALLET_TOPUP_RIAL = int(os.getenv("BILLING_MAX_TOPUP_RIAL", "500000000"))
 ORDER_TTL_SECONDS = int(os.getenv("BILLING_ORDER_TTL_SECONDS", "1800"))
+ADMIN_INTERNAL_TOKEN = os.getenv("ADMIN_INTERNAL_TOKEN", "")
+if APP_ENV == "production" and (len(ADMIN_INTERNAL_TOKEN) < 32 or ADMIN_INTERNAL_TOKEN.startswith("local-")):
+    raise RuntimeError("ADMIN_INTERNAL_TOKEN must contain at least 32 characters in production.")
+if not ADMIN_INTERNAL_TOKEN:
+    ADMIN_INTERNAL_TOKEN = "local-admin-internal-token-change-before-production"
 
 # Previously published prices were 899,000 and 2,499,000 Tomans.
 # The accounting and PSP contract is Rial (1 Toman = 10 Rial).
@@ -646,3 +652,47 @@ async def checkout_with_wallet(
         grant_subscription(conn, user_id=user["id"], plan_id=plan["id"], order_id=order_id)
         saved = conn.execute("SELECT * FROM billing_orders WHERE id=?", (order_id,)).fetchone()
         return {"order": order_view(saved), "replayed": False}
+
+
+class AdminPlanUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=100)
+    amount_rial: int = Field(gt=0, le=10_000_000_000)
+    duration_days: int = Field(gt=0, le=3650)
+    is_active: bool
+
+
+def verify_admin_internal(token: str | None) -> None:
+    if not token or not hmac.compare_digest(token, ADMIN_INTERNAL_TOKEN):
+        raise HTTPException(status_code=401, detail="Internal service authentication required.")
+
+
+@app.get("/internal/plans")
+async def admin_list_plans(
+    token: str | None = Header(default=None, alias="X-Appam-Internal-Token"),
+):
+    verify_admin_internal(token)
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM billing_plans ORDER BY duration_days,id").fetchall()
+        return {"currency": "IRR", "plans": [plan_view(row) for row in rows]}
+
+
+@app.put("/internal/plans/{plan_id}")
+async def admin_update_plan(
+    plan_id: str,
+    payload: AdminPlanUpdate,
+    token: str | None = Header(default=None, alias="X-Appam-Internal-Token"),
+):
+    verify_admin_internal(token)
+    with db() as conn:
+        changed = conn.execute(
+            """UPDATE billing_plans
+               SET name=?,amount_rial=?,duration_days=?,is_active=?,updated_at=?
+               WHERE id=?""",
+            (payload.name, payload.amount_rial, payload.duration_days,
+             int(payload.is_active), now_ts(), plan_id),
+        )
+        if changed.rowcount != 1:
+            raise HTTPException(status_code=404, detail="Subscription plan not found.")
+        row = conn.execute("SELECT * FROM billing_plans WHERE id=?", (plan_id,)).fetchone()
+        return {"plan": plan_view(row)}

@@ -12,6 +12,8 @@ from ai_engine import AIConfigurationError, AIProviderError, AgentOutputError, r
 SERVICE_VERSION = "1.0.0"
 DATABASE_PATH = os.getenv("ORCHESTRATOR_DATABASE_PATH", "/data/orchestrator.sqlite3")
 PROJECTS_URL = os.getenv("PROJECTS_URL", "http://projects:8003").rstrip("/")
+ADMIN_URL = os.getenv("ADMIN_URL", "http://admin:8007").rstrip("/")
+ADMIN_INTERNAL_TOKEN = os.getenv("ADMIN_INTERNAL_TOKEN", "").strip()
 JWT_SECRET = os.getenv("IDENTITY_JWT_SECRET", "")
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 if APP_ENV == "production" and len(JWT_SECRET) < 32:
@@ -110,6 +112,40 @@ def owned_plan(conn, plan_id, owner_id):
     if not row: raise HTTPException(404,"Plan not found.")
     return row
 
+async def publish_usage_records(pipeline: dict, user_id: str,
+                               project_id: str, plan_id: str) -> None:
+    """Best-effort metering; generation and approval never depend on Admin availability."""
+    if not ADMIN_INTERNAL_TOKEN:
+        return
+    records = pipeline.get("usage_records", [])
+    if not isinstance(records, list) or not records:
+        return
+    try:
+        async with httpx.AsyncClient(base_url=ADMIN_URL, timeout=3.0) as client:
+            for record in records:
+                prompt_tokens = max(0, int(record.get("prompt_tokens", 0)))
+                completion_tokens = max(0, int(record.get("completion_tokens", 0)))
+                await client.post(
+                    "/internal/usage",
+                    headers={"X-Appam-Internal-Token": ADMIN_INTERNAL_TOKEN},
+                    json={
+                        "event_id": record.get("event_id") or str(uuid.uuid4()),
+                        "user_id": user_id,
+                        "project_id": project_id,
+                        "plan_id": plan_id,
+                        "role": record.get("role", "product"),
+                        "model_name": record.get("model_name", "unknown"),
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "total_tokens": prompt_tokens + completion_tokens,
+                        "usage_source": record.get("usage_source", "estimated"),
+                    },
+                )
+    except (httpx.HTTPError, TypeError, ValueError):
+        # A transactional outbox/retry worker is a production hardening step.
+        return
+
+
 async def require_owned_project(projects, project_id, authorization):
     try:
         response=await projects.get(f"/v1/projects/{project_id}",headers={"Authorization":authorization})
@@ -146,6 +182,7 @@ async def create_plan(payload:PlanRequest, authorization:str|None=Header(default
         raise HTTPException(502,str(exc)) from exc
     files=pipeline["files"]
     plan_id,timestamp=str(uuid.uuid4()),now_ts()
+    await publish_usage_records(pipeline, user["id"], payload.project_id, plan_id)
     with db() as conn:
         conn.execute("""INSERT INTO plans(id,owner_id,project_id,project_name,idea,
           selected_agents_json,files_json,state,revision,created_at,updated_at,agent_results_json,provider_model)
@@ -215,6 +252,7 @@ async def approve_plan(plan_id:str,authorization:str|None=Header(default=None),
                 conn.execute("UPDATE plans SET state='approved' WHERE id=? AND owner_id=? AND state='executing'",
                              (plan_id,user["id"]))
             raise HTTPException(502,str(exc)) from exc
+        await publish_usage_records(pipeline, user["id"], project_id, plan_id)
         merged_outputs={**prior_outputs,**pipeline["agent_results"]}
         merged_outputs["_models"]={**prior_outputs.get("_models",{}),**pipeline["agent_results"].get("_models",{})}
         model_values=list(dict.fromkeys(merged_outputs["_models"].values()))
@@ -271,6 +309,7 @@ async def request_changes(plan_id:str,payload:ChangeRequest,user:dict=Depends(cu
         with db() as conn:
             conn.execute("UPDATE plans SET state='awaiting_approval' WHERE id=? AND owner_id=? AND state='generating_revision'",(plan_id,user["id"]))
         raise HTTPException(502,str(exc)) from exc
+    await publish_usage_records(pipeline, user["id"], row["project_id"], plan_id)
     with db() as conn:
         updated=conn.execute("""UPDATE plans SET feedback=?,files_json='[]',agent_results_json=?,provider_model=?,
           state='awaiting_approval',revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND state='generating_revision'""",

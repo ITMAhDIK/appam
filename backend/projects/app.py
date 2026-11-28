@@ -7,6 +7,7 @@ before horizontal production deployment.
 from __future__ import annotations
 
 import json
+import hmac
 import hashlib
 import os
 import re
@@ -29,6 +30,11 @@ JWT_ALGORITHM = "HS256"
 MAX_FILE_BYTES = int(os.getenv("PROJECTS_MAX_FILE_BYTES", str(1024 * 1024)))
 MAX_SNAPSHOT_BYTES = int(os.getenv("PROJECTS_MAX_SNAPSHOT_BYTES", str(10 * 1024 * 1024)))
 MAX_FILES_PER_PROJECT = int(os.getenv("PROJECTS_MAX_FILES", "500"))
+ADMIN_INTERNAL_TOKEN = os.getenv("ADMIN_INTERNAL_TOKEN", "")
+if APP_ENV == "production" and (len(ADMIN_INTERNAL_TOKEN) < 32 or ADMIN_INTERNAL_TOKEN.startswith("local-")):
+    raise RuntimeError("ADMIN_INTERNAL_TOKEN must contain at least 32 characters in production.")
+if not ADMIN_INTERNAL_TOKEN:
+    ADMIN_INTERNAL_TOKEN = "local-admin-internal-token-change-before-production"
 
 if APP_ENV == "production" and len(JWT_SECRET) < 32:
     raise RuntimeError("IDENTITY_JWT_SECRET must contain at least 32 characters in production.")
@@ -488,3 +494,25 @@ def apply_workspace_batch(project_id: str, payload: WorkspaceBatch,
              json.dumps(result, ensure_ascii=False, separators=(",", ":")), timestamp),
         )
         return result
+
+
+@app.get("/internal/admin/projects")
+def admin_list_projects(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    token: str | None = Header(default=None, alias="X-Appam-Internal-Token"),
+):
+    """Cross-user project inventory; callable only by trusted platform services."""
+    if not token or not hmac.compare_digest(token, ADMIN_INTERNAL_TOKEN):
+        raise HTTPException(status_code=401, detail="Internal service authentication required.")
+    with db() as conn:
+        rows = conn.execute(
+            """SELECT p.*,
+               (SELECT COUNT(*) FROM project_files f WHERE f.project_id=p.id) AS file_count,
+               (SELECT COUNT(*) FROM project_versions v WHERE v.project_id=p.id) AS version_count
+               FROM projects p ORDER BY p.updated_at DESC LIMIT ? OFFSET ?""",
+            (limit, offset),
+        ).fetchall()
+        total = conn.execute("SELECT COUNT(*) AS n FROM projects").fetchone()["n"]
+        return {"items": [dict(row) for row in rows], "total": total,
+                "limit": limit, "offset": offset}
