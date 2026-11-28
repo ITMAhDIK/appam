@@ -51,12 +51,12 @@
     $("#downloadBuild").hidden=false;
     $("#downloadBuild").onclick=()=>downloadBuildArtifact(buildId).catch(error=>toast("دانلود APK ناموفق بود: "+error.message));
     $("#buildBtn").disabled=false;$("#buildBtn").textContent="ساخت APK دوباره ↓";
-    return;
+    return build;
    }
    if(terminal.has(build.status)){
     logs("Android Build "+build.status+": "+(build.error||"بدون جزئیات خطا"),"log-warn");
     $("#buildBtn").disabled=false;$("#buildBtn").textContent="تلاش دوباره برای ساخت APK";
-    return;
+    throw new Error("ساخت APK با وضعیت "+build.status+" متوقف شد: "+(build.error||"جزئیات بیشتری موجود نیست."));
    }
    if(attempts%3===0){
     try{
@@ -67,7 +67,7 @@
    }
   }
   $("#buildBtn").disabled=false;$("#buildBtn").textContent="مشاهده وضعیت ساخت";
-  logs("پیگیری خودکار متوقف شد؛ وضعیت ساخت را دوباره بررسی کن.","log-warn");
+  throw new Error("مهلت انتظار برای ساخت APK به پایان رسید؛ وضعیت ساخت را در گزارش‌ها بررسی کن.");
  }
  async function startAndroidBuild(){
   if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){toast("برای ساخت APK باید وارد حساب شوی.");return;}
@@ -91,40 +91,186 @@
   }
  }
  function setPreviewStatus(label,ok=true){$("#previewStatusText").textContent=label;$("#previewStatusDot").style.background=ok?"#52d6a0":"#edc879";}
- let runtimeCapabilities=null;
+ let runtimeCapabilities=null,runtimeSession=null,runtimeSocket=null,runtimePointer=null;
  async function checkEmulatorCapabilities(){
   const detail=$("#emulatorCapabilityDetail");
-  if(detail)detail.textContent="در حال دریافت وضعیت Android Emulator از سرور…";
+  if(detail)detail.textContent="در حال بررسی Android Emulator، ADB و KVM…";
   try{
-   runtimeCapabilities=await serviceApi("preview","v1/runtime/capabilities");
-   const ready=Boolean(runtimeCapabilities&&runtimeCapabilities.android_emulator===true&&
-    runtimeCapabilities.apk_execution===true&&runtimeCapabilities.screen_stream===true&&
-    runtimeCapabilities.touch_input===true);
-   if(detail)detail.textContent=ready?"Android Emulator runtime آماده است.":(runtimeCapabilities.message||"Android Emulator runtime روی این سرور مستقر نشده است.");
+   runtimeCapabilities=await serviceApi("runtime","v1/runtime/capabilities");
+   const ready=Boolean(runtimeCapabilities&&runtimeCapabilities.kvm===true&&
+    runtimeCapabilities.android_emulator===true&&runtimeCapabilities.apk_execution===true&&
+    runtimeCapabilities.screen_stream===true&&runtimeCapabilities.touch_input===true);
+   if(detail)detail.textContent=ready?"Runtime آماده است؛ KVM و ADB فعال‌اند.":(runtimeCapabilities.message||"Runtime روی KVM آماده نیست.");
    const tab=$("#emulatorTab");
    if(tab){tab.disabled=!ready;tab.textContent=ready?"Android Emulator":"Android Emulator · غیرفعال";}
    return ready;
   }catch(error){
    runtimeCapabilities=null;
    if(detail)detail.textContent="وضعیت Emulator قابل دریافت نیست: "+error.message;
-   const tab=$("#emulatorTab");if(tab){tab.disabled=true;tab.title="وضعیت سرور قابل دریافت نیست";}
+   const tab=$("#emulatorTab");if(tab){tab.disabled=true;tab.title="وضعیت Runtime قابل دریافت نیست";}
    return false;
   }
  }
  function setRuntimeMode(mode){
   const emulator=mode==="emulator";
-  if(emulator&&!(runtimeCapabilities&&runtimeCapabilities.android_emulator&&runtimeCapabilities.apk_execution&&runtimeCapabilities.screen_stream&&runtimeCapabilities.touch_input)){
-   toast("Emulator واقعی روی سرور در دسترس نیست؛ APK اجرا نشده است.");
+  if(emulator&&!(runtimeSession&&runtimeCapabilities&&runtimeCapabilities.android_emulator&&runtimeCapabilities.apk_execution&&runtimeCapabilities.screen_stream&&runtimeCapabilities.touch_input)){
+   toast("ابتدا از دکمه Run یک APK واقعی را روی Emulator اجرا کن.");
    mode="design";
   }
+  const active=mode==="emulator";
   document.querySelectorAll("[data-runtime-tab]").forEach(button=>button.classList.toggle("active",button.dataset.runtimeTab===mode));
-  $(".preview-stage").classList.toggle("emulator-mode",mode==="emulator");
-  $("#emulatorUnavailable").hidden=mode!=="emulator";
-  $(".android-phone").hidden=mode==="emulator";
-  $("#previewModeDescription").textContent=mode==="emulator"?"اجرای APK روی Android Emulator":"رندر امن appam.preview.json · بدون اجرای APK";
-  $("#previewModeLabel").textContent=mode==="emulator"?"Android Emulator":"حالت طراحی · بدون اجرای APK";
+  $(".preview-stage").classList.toggle("emulator-mode",active);
+  $("#runtimeViewport").hidden=!active;
+  $("#emulatorUnavailable").hidden=active||Boolean(runtimeCapabilities&&runtimeCapabilities.android_emulator);
+  $(".android-phone").hidden=active;
+  $("#previewModeDescription").textContent=active?"صفحه واقعی Android Emulator · لمس فعال":"رندر امن appam.preview.json · بدون اجرای APK";
+  $("#previewModeLabel").textContent=active?"Android Emulator · اجرای واقعی":"حالت طراحی · بدون اجرای APK";
  }
-
+ async function waitForRuntimeSession(sessionId){
+  const deadline=Date.now()+240000;
+  while(Date.now()<deadline){
+   const result=await serviceApi("runtime","v1/runtime/sessions/"+encodeURIComponent(sessionId));
+   const session=result.session||result;
+   if(session.status==="running")return session;
+   if(["failed","interrupted","stopped"].includes(session.status)){
+    throw new Error("اجرای Emulator ناموفق بود: "+(session.error||session.status));
+   }
+   $("#runtimeStreamStatus").textContent="در حال راه‌اندازی Android… "+session.status;
+   await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+  throw new Error("Android Emulator در مهلت تعیین‌شده آماده نشد.");
+ }
+ function runtimeWebSocketUrl(sessionId){
+  const address=new URL(apiBase+"/runtime/v1/runtime/sessions/"+encodeURIComponent(sessionId)+"/stream",location.href);
+  address.protocol=address.protocol==="https:"?"wss:":"ws:";
+  address.searchParams.set("access_token",window.AppamAuth.getAccessToken());
+  return address.toString();
+ }
+ async function connectRuntimeStream(sessionId){
+  if(runtimeSocket){runtimeSocket.close();runtimeSocket=null;}
+  const canvas=$("#runtimeScreen"),context=canvas.getContext("2d");
+  $("#runtimeStreamStatus").textContent="در حال اتصال به تصویر زنده…";
+  const socket=new WebSocket(runtimeWebSocketUrl(sessionId));
+  runtimeSocket=socket;
+  socket.binaryType="blob";
+  socket.onmessage=async event=>{
+   if(typeof event.data==="string"){
+    try{
+     const message=JSON.parse(event.data);
+     if(message.type==="input_error")logs("Android touch input: "+message.message,"log-warn");
+    }catch(_){}
+    return;
+   }
+   try{
+    const bitmap=await createImageBitmap(event.data);
+    if(runtimeSocket!==socket){bitmap.close();return;}
+    if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){canvas.width=bitmap.width;canvas.height=bitmap.height;}
+    context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    bitmap.close();
+    $("#runtimeStreamStatus").textContent="تصویر زنده · Android Emulator متصل";
+    setPreviewStatus("Emulator واقعی · در حال اجرا",true);
+   }catch(error){logs("Could not render Android screen frame: "+error.message,"log-warn");}
+  };
+  await new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(new Error("اتصال تصویر Emulator بیش از حد طول کشید.")),20000);
+   socket.onopen=()=>{clearTimeout(timer);resolve();};
+   socket.onerror=()=>{clearTimeout(timer);reject(new Error("اتصال WebSocket تصویر Emulator برقرار نشد."));};
+   socket.onclose=event=>{
+    clearTimeout(timer);
+    if(runtimeSocket===socket)runtimeSocket=null;
+    if(event.code!==1000)$("#runtimeStreamStatus").textContent="اتصال تصویر قطع شد · کد "+event.code;
+    if(event.code===4401)logs("Runtime stream authentication expired; reconnect after signing in again.","log-warn");
+   };
+  });
+  logs("Live Android Emulator screen stream connected.","log-success");
+ }
+ async function stopRuntimeSession(){
+  const session=runtimeSession;
+  runtimeSession=null;
+  if(runtimeSocket){runtimeSocket.close(1000,"session stopped");runtimeSocket=null;}
+  if(session){
+   try{await serviceApi("runtime","v1/runtime/sessions/"+encodeURIComponent(session.id),{method:"DELETE"});}
+   catch(error){logs("Runtime stop request failed: "+error.message,"log-warn");}
+  }
+  $("#runtimeScreen").getContext("2d").clearRect(0,0,$("#runtimeScreen").width,$("#runtimeScreen").height);
+  $("#runtimeViewport").hidden=true;
+  setRuntimeMode("design");
+  setPreviewStatus("Emulator متوقف شد",false);
+ }
+ async function runInEmulator(){
+  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){
+   toast("برای اجرای پروژه باید وارد حساب شوی و Studio را با project_id باز کنی.");return;
+  }
+  const button=$("#runEmulatorBtn");
+  button.disabled=true;button.textContent="در حال اجرا…";
+  $("#downloadBuild").hidden=true;
+  try{
+   if(runtimeSession)await stopRuntimeSession();
+   const available=await checkEmulatorCapabilities();
+   if(!available){
+    $("#emulatorUnavailable").hidden=false;
+    throw new Error(runtimeCapabilities&&runtimeCapabilities.message?runtimeCapabilities.message:"سرویس Android Runtime یا KVM در دسترس نیست.");
+   }
+   const versionId=await resolveBuildVersion();
+   const build=await serviceApi("build","v1/builds",{
+    method:"POST",
+    body:JSON.stringify({project_id:projectId,project_version_id:versionId,variant:"debug",platform:"android"})
+   });
+   if(!build||!build.id)throw new Error("Android Build Service شناسه ساخت را برنگرداند.");
+   logs("Run: APK build queued · "+build.id,"log-info");
+   $("#buildBtn").disabled=true;$("#buildBtn").textContent="در حال ساخت APK…";
+   const completed=await pollBuild(build.id);
+   const artifact=await window.AppamAuth.requestRaw("build","v1/builds/"+encodeURIComponent(build.id)+"/artifact");
+   const apk=await artifact.blob();
+   if(apk.size<4)throw new Error("فایل APK خروجی خالی است.");
+   $("#runtimeStreamStatus").textContent="در حال ارسال APK به Android Runtime…";
+   const created=await serviceApi("runtime","v1/runtime/sessions",{
+    method:"POST",
+    headers:{
+     "Content-Type":"application/vnd.android.package-archive",
+     "X-Appam-Project-Id":projectId,
+     "X-Appam-Build-Id":build.id
+    },
+    body:apk
+   });
+   runtimeSession=created&&created.session;
+   if(!runtimeSession||!runtimeSession.id)throw new Error("Runtime Service نشست اجرای Emulator را ایجاد نکرد.");
+   logs("APK delivered to isolated Android Runtime · "+runtimeSession.id,"log-success");
+   runtimeSession=await waitForRuntimeSession(runtimeSession.id);
+   await connectRuntimeStream(runtimeSession.id);
+   setRuntimeMode("emulator");
+   logs("Run completed: APK installed, Activity launched, screen streamed and touch bridge ready.","log-success");
+   toast("اپلیکیشن واقعی روی Android Emulator اجرا شد.");
+  }catch(error){
+   logs("Studio Run failed: "+error.message,"log-warn");
+   toast("اجرای واقعی Emulator ناموفق بود: "+error.message);
+   if(runtimeSession)await stopRuntimeSession();
+   $("#buildBtn").disabled=false;
+  }finally{
+   button.disabled=false;button.textContent="▶ Run";
+  }
+ }
+ function runtimePointerCoordinates(event){
+  const rect=$("#runtimeScreen").getBoundingClientRect();
+  return {x:Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),
+          y:Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height))};
+ }
+ $("#runtimeScreen").addEventListener("pointerdown",event=>{
+  if(!runtimeSocket||runtimeSocket.readyState!==WebSocket.OPEN)return;
+  event.preventDefault();runtimePointer=runtimePointerCoordinates(event);
+  try{event.currentTarget.setPointerCapture(event.pointerId);}catch(_){}
+ });
+ $("#runtimeScreen").addEventListener("pointerup",event=>{
+  if(!runtimePointer||!runtimeSocket||runtimeSocket.readyState!==WebSocket.OPEN)return;
+  event.preventDefault();
+  const end=runtimePointerCoordinates(event),startPoint=runtimePointer;runtimePointer=null;
+  const distance=Math.hypot(end.x-startPoint.x,end.y-startPoint.y);
+  const command=distance>0.025
+   ?{type:"swipe",x1:startPoint.x,y1:startPoint.y,x2:end.x,y2:end.y,duration_ms:350}
+   :{type:"tap",x:end.x,y:end.y};
+  runtimeSocket.send(JSON.stringify(command));
+ });
+ $("#runtimeScreen").addEventListener("pointercancel",()=>{runtimePointer=null;});
  async function loadPreviewDocument(){if(!previewSession)return;const path=previewSession.document_url+"?device="+selectedDevice;const response=await fetch(apiBase+"/preview"+path,{headers:{"Authorization":"Bearer "+(window.AppamAuth.getAccessToken()||token),"Accept":"text/html"}});if(!response.ok)throw new Error("Preview document HTTP "+response.status);$("#previewFrame").srcdoc=await response.text();$("#previewRevision").textContent="نسخه "+previewSession.revision+" · "+previewSession.project_version_id.slice(0,8);}
  async function consumeEvents(){
   if(!previewSession||streamController)return;streamController=new AbortController();
@@ -432,6 +578,9 @@
   finally{button.disabled=false;}
  });
  document.querySelectorAll("[data-runtime-tab]").forEach(button=>button.addEventListener("click",()=>setRuntimeMode(button.dataset.runtimeTab)));
+ $("#runEmulatorBtn").addEventListener("click",runInEmulator);
+ $("#stopRuntimeBtn").addEventListener("click",()=>stopRuntimeSession());
+
  $("#retryEmulatorCapability").addEventListener("click",async()=>{const ready=await checkEmulatorCapabilities();setRuntimeMode(ready?"emulator":"design");});
  document.querySelectorAll(".device").forEach(b=>b.addEventListener("click",async()=>{selectedDevice=b.dataset.device||"phone";document.querySelectorAll(".device").forEach(x=>x.classList.toggle("active",x===b));document.querySelector(".android-phone").classList.toggle("tablet-preview",selectedDevice==="tablet");if(previewSession){try{await loadPreviewDocument();}catch(e){logs("Device preview failed: "+e.message,"log-warn");}}}));
  window.addEventListener("beforeunload",()=>{if(streamController)streamController.abort();});
