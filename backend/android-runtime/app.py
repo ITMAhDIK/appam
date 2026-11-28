@@ -1,0 +1,600 @@
+"""Appam Android Runtime Service.
+
+Owns Android Emulator sessions independently from the Android Build Service.
+Each session gets a separate AVD, emulator process, ADB serial and APK install.
+The service requires a Linux KVM device and never silently falls back to TCG.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import time
+import uuid
+import zipfile
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import jwt
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+from PIL import Image
+
+SERVICE_VERSION = "1.0.0"
+PORT = int(os.getenv("PORT", "8008"))
+DATA_ROOT = Path(os.getenv("ANDROID_RUNTIME_DATA_DIR", "/data"))
+DATABASE_PATH = os.getenv("ANDROID_RUNTIME_DATABASE_PATH", str(DATA_ROOT / "runtime.sqlite3"))
+JWT_SECRET = os.getenv("IDENTITY_JWT_SECRET", "")
+APP_ENV = os.getenv("APP_ENV", "development").lower()
+ANDROID_HOME = Path(os.getenv("ANDROID_HOME", "/opt/android-sdk"))
+AVD_HOME = Path(os.getenv("ANDROID_AVD_HOME", str(DATA_ROOT / "avd")))
+SESSION_ROOT = DATA_ROOT / "sessions"
+EMULATOR_BIN = ANDROID_HOME / "emulator" / "emulator"
+ADB_BIN = ANDROID_HOME / "platform-tools" / "adb"
+AVDMANAGER_BIN = ANDROID_HOME / "cmdline-tools" / "latest" / "bin" / "avdmanager"
+AAPT_BIN = ANDROID_HOME / "build-tools" / "36.0.0" / "aapt"
+MAX_APK_BYTES = int(os.getenv("ANDROID_RUNTIME_MAX_APK_BYTES", str(100 * 1024 * 1024)))
+MAX_ACTIVE_SESSIONS = int(os.getenv("ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS", "3"))
+MAX_SESSIONS_PER_USER = int(os.getenv("ANDROID_RUNTIME_MAX_PER_USER", "1"))
+BOOT_TIMEOUT_SECONDS = int(os.getenv("ANDROID_RUNTIME_BOOT_TIMEOUT_SECONDS", "180"))
+FRAME_INTERVAL_SECONDS = float(os.getenv("ANDROID_RUNTIME_FRAME_INTERVAL_SECONDS", "0.35"))
+SCREEN_MAX_WIDTH = int(os.getenv("ANDROID_RUNTIME_SCREEN_MAX_WIDTH", "540"))
+SESSION_PORT_START = int(os.getenv("ANDROID_RUNTIME_PORT_START", "5554"))
+SESSION_PORT_END = int(os.getenv("ANDROID_RUNTIME_PORT_END", "5594"))
+SYSTEM_IMAGE = os.getenv("ANDROID_RUNTIME_SYSTEM_IMAGE", "system-images;android-35;google_apis;x86_64")
+
+if APP_ENV == "production" and len(JWT_SECRET) < 32:
+    raise RuntimeError("IDENTITY_JWT_SECRET must contain at least 32 characters in production.")
+if not JWT_SECRET:
+    JWT_SECRET = "local-development-only-change-this-secret-before-deploying"
+
+processes: dict[str, dict[str, Any]] = {}
+session_lock = asyncio.Lock()
+
+
+def db() -> sqlite3.Connection:
+    Path(DATABASE_PATH).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DATABASE_PATH, timeout=20)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=20000")
+    return conn
+
+
+def init_db() -> None:
+    with db() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS runtime_sessions (
+          id TEXT PRIMARY KEY,
+          owner_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          build_id TEXT NOT NULL,
+          state TEXT NOT NULL,
+          avd_name TEXT NOT NULL,
+          emulator_port INTEGER NOT NULL,
+          package_name TEXT,
+          activity_name TEXT,
+          apk_sha256 TEXT NOT NULL,
+          apk_size INTEGER NOT NULL,
+          error_message TEXT,
+          created_at INTEGER NOT NULL,
+          started_at INTEGER,
+          stopped_at INTEGER,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_runtime_owner_created
+          ON runtime_sessions(owner_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_runtime_state_port
+          ON runtime_sessions(state, emulator_port);
+        """)
+        # Emulator processes are not assumed to survive a control-plane restart.
+        conn.execute(
+            "UPDATE runtime_sessions SET state='interrupted',error_message='Runtime service restarted.',updated_at=? "
+            "WHERE state IN ('starting','running')",
+            (int(time.time()),),
+        )
+
+
+def current_user(authorization: str | None = Header(default=None)) -> dict:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    try:
+        claims = jwt.decode(
+            authorization[7:].strip(), JWT_SECRET, algorithms=["HS256"], issuer="appam-identity"
+        )
+        if claims.get("type") != "access" or not isinstance(claims.get("sub"), str):
+            raise jwt.InvalidTokenError("Invalid access claims")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Access token expired.")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid access token.")
+    return {"id": claims["sub"]}
+
+
+def decode_access_token(value: str) -> dict:
+    try:
+        claims = jwt.decode(value, JWT_SECRET, algorithms=["HS256"], issuer="appam-identity")
+        if claims.get("type") != "access" or not isinstance(claims.get("sub"), str):
+            raise jwt.InvalidTokenError("Invalid access claims")
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(status_code=4401, detail="Invalid or expired runtime stream token.") from exc
+    return {"id": claims["sub"]}
+
+
+def detect_kvm() -> tuple[bool, str]:
+    if not EMULATOR_BIN.is_file():
+        return False, "Android Emulator binary is missing."
+    if not ADB_BIN.is_file():
+        return False, "Android Debug Bridge is missing."
+    kvm_path = Path("/dev/kvm")
+    if not kvm_path.exists():
+        return False, "KVM device /dev/kvm is not mounted into the Runtime Service."
+    if not os.access(kvm_path, os.R_OK | os.W_OK):
+        return False, "Runtime Service cannot read and write /dev/kvm."
+    try:
+        result = __import__("subprocess").run(
+            [str(EMULATOR_BIN), "-accel-check"],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+    except Exception as exc:
+        return False, f"Android Emulator acceleration check failed: {exc}"
+    if result.returncode != 0:
+        return False, (result.stderr or result.stdout or "KVM acceleration is unavailable.").strip()[-500:]
+    return True, (result.stdout or "KVM acceleration is available.").strip()[-500:]
+
+
+def runtime_capabilities() -> dict:
+    kvm, detail = detect_kvm()
+    return {
+        "service": "android-runtime",
+        "status": "ready" if kvm else "unavailable",
+        "kvm": kvm,
+        "android_emulator": kvm,
+        "apk_execution": kvm,
+        "screen_stream": kvm,
+        "touch_input": kvm,
+        "adb": ADB_BIN.is_file(),
+        "max_active_sessions": MAX_ACTIVE_SESSIONS,
+        "message": detail,
+    }
+
+
+def owned_session(session_id: str, owner_id: str) -> sqlite3.Row:
+    with db() as conn:
+        row = conn.execute(
+            "SELECT * FROM runtime_sessions WHERE id=? AND owner_id=?", (session_id, owner_id)
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Runtime session not found.")
+    return row
+
+
+def session_view(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "project_id": row["project_id"],
+        "build_id": row["build_id"],
+        "status": row["state"],
+        "package_name": row["package_name"],
+        "activity_name": row["activity_name"],
+        "apk_sha256": row["apk_sha256"],
+        "apk_size_bytes": row["apk_size"],
+        "created_at": row["created_at"],
+        "started_at": row["started_at"],
+        "stopped_at": row["stopped_at"],
+        "error": row["error_message"],
+        "stream_path": f"/v1/runtime/sessions/{row['id']}/stream",
+    }
+
+
+def run_command(*args: str, timeout: int = 30, input_text: str | None = None) -> tuple[int, str, str]:
+    import subprocess
+    result = subprocess.run(
+        list(args), input=input_text, capture_output=True, text=True, timeout=timeout, check=False
+    )
+    return result.returncode, result.stdout, result.stderr
+
+
+async def async_command(*args: str, timeout: int = 30, binary: bool = False) -> tuple[int, Any, Any]:
+    process = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        raise
+    if binary:
+        return process.returncode or 0, stdout, stderr
+    return process.returncode or 0, stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace")
+
+
+async def create_avd(avd_name: str) -> None:
+    AVD_HOME.mkdir(parents=True, exist_ok=True)
+    rc, out, err = await async_command(
+        str(AVDMANAGER_BIN), "--verbose", "create", "avd",
+        "--name", avd_name, "--package", SYSTEM_IMAGE, "--device", "pixel_2", "--force",
+        timeout=120,
+    )
+    # Some sdkmanager versions prompt for a custom hardware profile; the default is No.
+    if rc != 0:
+        rc, out, err = await async_command(
+            str(AVDMANAGER_BIN), "create", "avd", "--name", avd_name,
+            "--package", SYSTEM_IMAGE, "--device", "pixel_2", "--force", timeout=120,
+        )
+    if rc != 0:
+        raise RuntimeError(f"Could not create Android Virtual Device: {(err or out)[-700:]}")
+
+
+async def wait_for_boot(serial: str, process: asyncio.subprocess.Process) -> None:
+    deadline = time.monotonic() + BOOT_TIMEOUT_SECONDS
+    await async_command(str(ADB_BIN), "-s", serial, "wait-for-device", timeout=BOOT_TIMEOUT_SECONDS)
+    while time.monotonic() < deadline:
+        if process.returncode is not None:
+            raise RuntimeError(f"Android Emulator exited during boot (exit={process.returncode}).")
+        rc, out, _ = await async_command(
+            str(ADB_BIN), "-s", serial, "shell", "getprop", "sys.boot_completed", timeout=10
+        )
+        if rc == 0 and out.strip() == "1":
+            await async_command(str(ADB_BIN), "-s", serial, "shell", "input", "keyevent", "82", timeout=10)
+            return
+        await asyncio.sleep(2)
+    raise TimeoutError("Android Emulator did not finish booting before the configured timeout.")
+
+
+async def inspect_apk(path: Path) -> tuple[str, str]:
+    if not zipfile.is_zipfile(path):
+        raise ValueError("Uploaded artifact is not a valid APK archive.")
+    rc, out, err = await async_command(str(AAPT_BIN), "dump", "badging", str(path), timeout=30)
+    if rc != 0:
+        raise ValueError(f"Android package metadata could not be read: {(err or out)[-500:]}")
+    package_match = re.search(r"^package: name='([A-Za-z0-9_.]+)'", out, re.MULTILINE)
+    activity_match = re.search(r"^launchable-activity: name='([^']+)'", out, re.MULTILINE)
+    if not package_match or not activity_match:
+        raise ValueError("APK must contain a launchable Android Activity.")
+    return package_match.group(1), activity_match.group(1)
+
+
+async def stop_process(session_id: str) -> None:
+    runtime = processes.pop(session_id, None)
+    if runtime:
+        process = runtime["process"]
+        if process.returncode is None:
+            process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=10)
+            except asyncio.TimeoutError:
+                process.kill()
+                await process.wait()
+        runtime.get("log_handle") and runtime["log_handle"].close()
+    with db() as conn:
+        row = conn.execute("SELECT avd_name FROM runtime_sessions WHERE id=?", (session_id,)).fetchone()
+    if row:
+        await async_command(str(AVDMANAGER_BIN), "delete", "avd", "--name", row["avd_name"], timeout=30)
+    shutil.rmtree(SESSION_ROOT / session_id, ignore_errors=True)
+
+
+async def start_session(session_id: str) -> sqlite3.Row:
+    with db() as conn:
+        row = conn.execute("SELECT * FROM runtime_sessions WHERE id=?", (session_id,)).fetchone()
+    if not row:
+        raise RuntimeError("Runtime session reservation disappeared.")
+    avd_name = row["avd_name"]
+    serial = f"emulator-{row['emulator_port']}"
+    session_dir = SESSION_ROOT / session_id
+    avd_data = session_dir / "avd-data"
+    avd_data.mkdir(parents=True, exist_ok=True)
+    await create_avd(avd_name)
+
+    log_handle = (session_dir / "emulator.log").open("ab")
+    command = [
+        str(EMULATOR_BIN), "-avd", avd_name, "-port", str(row["emulator_port"]),
+        "-datadir", str(avd_data), "-no-window", "-no-audio", "-no-boot-anim",
+        "-gpu", "swiftshader_indirect", "-accel", "on", "-no-snapshot", "-wipe-data",
+        "-no-metrics",
+    ]
+    process = await asyncio.create_subprocess_exec(
+        *command, stdout=log_handle, stderr=asyncio.subprocess.STDOUT,
+        env={**os.environ, "ANDROID_AVD_HOME": str(AVD_HOME)},
+    )
+    processes[session_id] = {"process": process, "serial": serial, "log_handle": log_handle}
+    try:
+        await wait_for_boot(serial, process)
+        apk_path = session_dir / "app.apk"
+        rc, out, err = await async_command(
+            str(ADB_BIN), "-s", serial, "install", "-r", "-t", str(apk_path), timeout=180
+        )
+        if rc != 0:
+            raise RuntimeError(f"APK installation failed: {(err or out)[-600:]}")
+        rc, out, err = await async_command(
+            str(ADB_BIN), "-s", serial, "shell", "am", "start", "-W",
+            "-n", f"{row['package_name']}/{row['activity_name']}", timeout=60,
+        )
+        if rc != 0 or "Error" in out:
+            raise RuntimeError(f"APK launch failed: {(err or out)[-600:]}")
+        with db() as conn:
+            conn.execute(
+                "UPDATE runtime_sessions SET state='running',started_at=?,updated_at=? WHERE id=?",
+                (int(time.time()), int(time.time()), session_id),
+            )
+            return conn.execute("SELECT * FROM runtime_sessions WHERE id=?", (session_id,)).fetchone()
+    except Exception:
+        await stop_process(session_id)
+        raise
+
+
+def allocate_port(conn: sqlite3.Connection) -> int:
+    occupied = {
+        int(row[0]) for row in conn.execute(
+            "SELECT emulator_port FROM runtime_sessions WHERE state IN ('starting','running')"
+        ).fetchall()
+    }
+    for port in range(SESSION_PORT_START, SESSION_PORT_END + 1, 2):
+        if port not in occupied:
+            return port
+    raise HTTPException(status_code=503, detail="No Android Emulator slots are currently available.")
+
+
+async def boot_runtime_session(session_id: str) -> None:
+    try:
+        async with session_lock:
+            row = await start_session(session_id)
+        # row is intentionally not returned to the request handler; state is in SQLite.
+    except Exception as exc:
+        with db() as conn:
+            conn.execute(
+                "UPDATE runtime_sessions SET state='failed',error_message=?,stopped_at=?,updated_at=? WHERE id=?",
+                (str(exc)[:700], int(time.time()), int(time.time()), session_id),
+            )
+        await stop_process(session_id)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    AVD_HOME.mkdir(parents=True, exist_ok=True)
+    SESSION_ROOT.mkdir(parents=True, exist_ok=True)
+    init_db()
+    yield
+    for session_id in list(processes):
+        await stop_process(session_id)
+
+
+app = FastAPI(title="Appam Android Runtime Service", version=SERVICE_VERSION, lifespan=lifespan)
+
+
+@app.get("/health")
+async def health():
+    capabilities = runtime_capabilities()
+    return JSONResponse(
+        {"service": "android-runtime", "version": SERVICE_VERSION, **capabilities},
+        status_code=200 if capabilities["kvm"] else 503,
+    )
+
+
+@app.get("/v1/runtime/capabilities")
+async def get_runtime_capabilities():
+    return runtime_capabilities()
+
+
+@app.post("/v1/runtime/sessions", status_code=202)
+async def create_runtime_session(
+    request: Request,
+    project_id: str = Header(alias="X-Appam-Project-Id"),
+    build_id: str = Header(alias="X-Appam-Build-Id"),
+    user: dict = Depends(current_user),
+):
+    capabilities = runtime_capabilities()
+    if not capabilities["kvm"]:
+        raise HTTPException(status_code=503, detail=capabilities["message"])
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", project_id or ""):
+        raise HTTPException(status_code=422, detail="Invalid project identifier.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", build_id or ""):
+        raise HTTPException(status_code=422, detail="Invalid build identifier.")
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type not in ("application/vnd.android.package-archive", "application/octet-stream"):
+        raise HTTPException(status_code=415, detail="Upload the APK as application/vnd.android.package-archive.")
+    try:
+        advertised = int(request.headers.get("content-length", "0"))
+    except ValueError:
+        advertised = 0
+    if advertised > MAX_APK_BYTES:
+        raise HTTPException(status_code=413, detail="APK exceeds the configured upload limit.")
+
+    session_id = str(uuid.uuid4())
+    session_dir = SESSION_ROOT / session_id
+    session_dir.mkdir(parents=True, exist_ok=False)
+    apk_path = session_dir / "app.apk"
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        with apk_path.open("xb") as handle:
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > MAX_APK_BYTES:
+                    raise HTTPException(status_code=413, detail="APK exceeds the configured upload limit.")
+                digest.update(chunk)
+                handle.write(chunk)
+        if total < 4:
+            raise HTTPException(status_code=422, detail="Uploaded APK is empty or truncated.")
+        package_name, activity_name = await inspect_apk(apk_path)
+    except HTTPException:
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise
+    except Exception as exc:
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    with db() as conn:
+        active_total = conn.execute(
+            "SELECT COUNT(*) FROM runtime_sessions WHERE state IN ('starting','running')"
+        ).fetchone()[0]
+        active_user = conn.execute(
+            "SELECT COUNT(*) FROM runtime_sessions WHERE owner_id=? AND state IN ('starting','running')",
+            (user["id"],),
+        ).fetchone()[0]
+        if active_total >= MAX_ACTIVE_SESSIONS or active_user >= MAX_SESSIONS_PER_USER:
+            shutil.rmtree(session_dir, ignore_errors=True)
+            raise HTTPException(status_code=429, detail="Runtime session limit reached.")
+        port = allocate_port(conn)
+        now = int(time.time())
+        avd_name = "appam_" + session_id.replace("-", "")[:20]
+        conn.execute(
+            """INSERT INTO runtime_sessions
+               (id,owner_id,project_id,build_id,state,avd_name,emulator_port,package_name,
+                activity_name,apk_sha256,apk_size,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (session_id, user["id"], project_id, build_id, "starting", avd_name, port,
+             package_name, activity_name, digest.hexdigest(), total, now, now),
+        )
+
+    asyncio.create_task(boot_runtime_session(session_id))
+    return {"session": {
+        "id": session_id, "project_id": project_id, "build_id": build_id,
+        "status": "starting", "package_name": package_name, "activity_name": activity_name,
+        "apk_sha256": digest.hexdigest(), "apk_size_bytes": total,
+        "stream_path": f"/v1/runtime/sessions/{session_id}/stream",
+    }}
+
+
+@app.get("/v1/runtime/sessions")
+async def list_runtime_sessions(user: dict = Depends(current_user)):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM runtime_sessions WHERE owner_id=? ORDER BY created_at DESC LIMIT 50",
+            (user["id"],),
+        ).fetchall()
+    return {"items": [session_view(row) for row in rows]}
+
+
+@app.get("/v1/runtime/sessions/{session_id}")
+async def get_runtime_session(session_id: str, user: dict = Depends(current_user)):
+    row = owned_session(session_id, user["id"])
+    process = processes.get(session_id, {}).get("process")
+    if row["state"] == "running" and process and process.returncode is not None:
+        with db() as conn:
+            conn.execute(
+                "UPDATE runtime_sessions SET state='failed',error_message='Android Emulator process exited.',stopped_at=?,updated_at=? WHERE id=?",
+                (int(time.time()), int(time.time()), session_id),
+            )
+        row = owned_session(session_id, user["id"])
+    return {"session": session_view(row)}
+
+
+@app.delete("/v1/runtime/sessions/{session_id}")
+async def delete_runtime_session(session_id: str, user: dict = Depends(current_user)):
+    row = owned_session(session_id, user["id"])
+    await stop_process(session_id)
+    now = int(time.time())
+    with db() as conn:
+        conn.execute(
+            "UPDATE runtime_sessions SET state='stopped',stopped_at=?,updated_at=? WHERE id=?",
+            (now, now, session_id),
+        )
+        row = conn.execute("SELECT * FROM runtime_sessions WHERE id=?", (session_id,)).fetchone()
+    return {"session": session_view(row)}
+
+
+async def capture_jpeg(serial: str) -> bytes:
+    rc, png, err = await async_command(
+        str(ADB_BIN), "-s", serial, "exec-out", "screencap", "-p", timeout=15, binary=True
+    )
+    if rc != 0 or not png:
+        raise RuntimeError(f"Android screenshot capture failed: {str(err)[-300:]}")
+    from io import BytesIO
+    with Image.open(BytesIO(png)) as image:
+        image = image.convert("RGB")
+        if image.width > SCREEN_MAX_WIDTH:
+            height = max(1, round(image.height * SCREEN_MAX_WIDTH / image.width))
+            image = image.resize((SCREEN_MAX_WIDTH, height), Image.Resampling.LANCZOS)
+        output = BytesIO()
+        image.save(output, format="JPEG", quality=72, optimize=True)
+        return output.getvalue()
+
+
+def normalized_coordinate(value: object, dimension: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+        raise ValueError("Touch coordinates must be normalized numbers between 0 and 1.")
+    return max(0, min(dimension - 1, round(float(value) * (dimension - 1))))
+
+
+async def touch_input(serial: str, message: dict) -> dict:
+    action = message.get("type")
+    rc, out, err = await async_command(str(ADB_BIN), "-s", serial, "shell", "wm", "size", timeout=10)
+    match = re.search(r"(\d+)x(\d+)", out)
+    width, height = (int(match.group(1)), int(match.group(2))) if match else (1080, 1920)
+    if action == "tap":
+        x = normalized_coordinate(message.get("x"), width)
+        y = normalized_coordinate(message.get("y"), height)
+        args = ["tap", str(x), str(y)]
+    elif action == "swipe":
+        x1 = normalized_coordinate(message.get("x1"), width)
+        y1 = normalized_coordinate(message.get("y1"), height)
+        x2 = normalized_coordinate(message.get("x2"), width)
+        y2 = normalized_coordinate(message.get("y2"), height)
+        duration = message.get("duration_ms", 300)
+        if isinstance(duration, bool) or not isinstance(duration, int) or not 50 <= duration <= 2000:
+            raise ValueError("Swipe duration must be an integer between 50 and 2000 ms.")
+        args = ["swipe", str(x1), str(y1), str(x2), str(y2), str(duration)]
+    else:
+        raise ValueError("Only tap and swipe input are supported.")
+    rc, out, err = await async_command(str(ADB_BIN), "-s", serial, "shell", "input", *args, timeout=10)
+    if rc != 0:
+        raise RuntimeError((err or out)[-300:])
+    return {"type": "input_ack", "action": action}
+
+
+@app.websocket("/v1/runtime/sessions/{session_id}/stream")
+async def runtime_stream(websocket: WebSocket, session_id: str):
+    token = websocket.query_params.get("access_token", "")
+    try:
+        user = decode_access_token(token)
+        row = owned_session(session_id, user["id"])
+    except HTTPException as exc:
+        await websocket.close(code=4401 if exc.status_code == 4401 else 4404)
+        return
+    runtime = processes.get(session_id)
+    if row["state"] != "running" or not runtime or runtime["process"].returncode is not None:
+        await websocket.close(code=4409)
+        return
+    await websocket.accept()
+    serial = runtime["serial"]
+
+    async def stream_frames():
+        while True:
+            frame = await capture_jpeg(serial)
+            await websocket.send_bytes(frame)
+            await asyncio.sleep(FRAME_INTERVAL_SECONDS)
+
+    async def receive_input():
+        while True:
+            message = await websocket.receive_json()
+            try:
+                result = await touch_input(serial, message)
+                await websocket.send_json(result)
+            except (ValueError, RuntimeError) as exc:
+                await websocket.send_json({"type": "input_error", "message": str(exc)[:300]})
+
+    tasks = [asyncio.create_task(stream_frames()), asyncio.create_task(receive_input())]
+    try:
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+        for task in pending:
+            task.cancel()
+        for task in done:
+            error = task.exception()
+            if error and not isinstance(error, WebSocketDisconnect):
+                raise error
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
