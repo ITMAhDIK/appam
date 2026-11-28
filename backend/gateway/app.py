@@ -146,7 +146,7 @@ async def proxy(service:str,path:str,request:Request):
  body_limit=100*1024*1024 if service=="runtime" and path=="v1/runtime/sessions" and request.method=="POST" else 1024*1024
  if len(body)>body_limit: raise HTTPException(413,"Gateway request body exceeds the configured service upload limit.")
  forwarded={}
- for name in ("authorization","content-type","accept","if-none-match","last-event-id"):
+ for name in ("authorization","content-type","accept","if-none-match","last-event-id","x-appam-project-id","x-appam-build-id"):
   value=request.headers.get(name)
   if value: forwarded[name]=value
  client=httpx.AsyncClient(timeout=None)
