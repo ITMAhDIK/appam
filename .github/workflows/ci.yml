@@ -27,4 +27,4 @@ jobs:
         run: pip install -r backend/identity/requirements.txt
       - name: Run identity unit and integration tests
         working-directory: backend/identity
-        run: pytest -q
+        run: PYTHONPATH=. pytest -q
