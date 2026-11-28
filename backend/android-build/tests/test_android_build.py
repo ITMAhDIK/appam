@@ -217,6 +217,7 @@ def test_kubernetes_job_has_hard_isolation_and_resource_limits(monkeypatch):
     monkeypatch.setenv("ANDROID_BUILD_PVC_NAME", "build-data")
     monkeypatch.setenv("ANDROID_BUILD_WORKER_IMAGE", "registry.example/appam-builder:test")
     monkeypatch.setenv("ANDROID_BUILD_TIMEOUT_SECONDS", "900")
+    monkeypatch.setenv("ANDROID_BUILD_IMAGE_PULL_SECRET", "appam-ghcr-pull")
     class Batch:
         def create_namespaced_job(self, namespace, body):
             self.job = body
@@ -232,6 +233,7 @@ def test_kubernetes_job_has_hard_isolation_and_resource_limits(monkeypatch):
     assert job.spec.active_deadline_seconds == 900
     assert pod.automount_service_account_token is False
     assert pod.host_network is False and pod.host_pid is False and pod.host_ipc is False
+    assert [secret.name for secret in pod.image_pull_secrets] == ["appam-ghcr-pull"]
     assert container.security_context.run_as_non_root is True
     assert container.security_context.allow_privilege_escalation is False
     assert container.security_context.read_only_root_filesystem is True
@@ -240,6 +242,20 @@ def test_kubernetes_job_has_hard_isolation_and_resource_limits(monkeypatch):
     assert container.volume_mounts[0].sub_path == build_id
     assert container.volume_mounts[0].mount_path == "/workspace"
     assert all(v.host_path is None for v in pod.volumes)
+
+
+def test_worker_job_omits_pull_secret_for_public_registry(monkeypatch):
+    monkeypatch.delenv("ANDROID_BUILD_IMAGE_PULL_SECRET", raising=False)
+    from kube_executor import KubernetesBuildExecutor
+
+    class Batch:
+        def create_namespaced_job(self, namespace, body):
+            self.job = body
+
+    fake = Batch()
+    executor = KubernetesBuildExecutor(batch_api=fake, core_api=object())
+    executor.submit(str(uuid.uuid4()), "debug")
+    assert fake.job.spec.template.spec.image_pull_secrets is None
 
 
 def test_new_build_refreshes_finished_worker_before_active_quota(client):

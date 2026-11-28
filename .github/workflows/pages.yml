@@ -19,6 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Inject the public API Gateway URL for Pages
+        env:
+          APPAM_API_BASE: ${{ vars.APPAM_API_BASE }}
+        run: python scripts/configure_frontend_api.py
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Validate frontend files

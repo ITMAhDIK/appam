@@ -19,6 +19,16 @@
  function authHeaders(){return {"Authorization":"Bearer "+(window.AppamAuth.getAccessToken()||token),"Content-Type":"application/json"};}
  async function api(path,options={}){if(!window.AppamAuth)throw new Error("Auth client is unavailable.");const data=await window.AppamAuth.request("preview",path,options);return {ok:true,status:200,json:async()=>data,text:async()=>typeof data==="string"?data:JSON.stringify(data)};}
  async function serviceApi(service,path,options={}){if(!window.AppamAuth)throw new Error("Auth client is unavailable.");return window.AppamAuth.request(service,path,options);}
+ async function assertBuildServiceReady(){
+  const health=await serviceApi("build","health");
+  if(!health||health.status!=="ok"||health.executor!=="kubernetes"){
+   const reason=health&&health.status==="degraded"
+    ?"سرویس Build اجرا شده اما Kubernetes Worker یا تنظیمات ذخیره‌سازی آن آماده نیست."
+    :"سرویس Build وضعیت آماده اعلام نکرد.";
+   throw new Error(reason+" ساخت APK آغاز نشد؛ هیچ فایل ساختگی تحویل داده نمی‌شود.");
+  }
+  return health;
+ }
  async function resolveBuildVersion(){
   if(selectedVersionId)return selectedVersionId;
   if(!projectId)throw new Error("شناسه پروژه در آدرس Studio موجود نیست.");
@@ -30,7 +40,10 @@
  }
  async function downloadBuildArtifact(buildId){
   const response=await window.AppamAuth.requestRaw("build","v1/builds/"+encodeURIComponent(buildId)+"/artifact");
+  const contentType=response.headers.get("content-type")||"";
+  if(!contentType.includes("application/vnd.android.package-archive"))throw new Error("پاسخ Build Service فایل APK معتبر نیست.");
   const blob=await response.blob();
+  if(!blob||blob.size<=0)throw new Error("فایل APK خالی است و قابل دانلود نیست.");
   const objectUrl=URL.createObjectURL(blob);
   const link=document.createElement("a");
   link.href=objectUrl;link.download="app-debug.apk";document.body.append(link);link.click();link.remove();
@@ -47,7 +60,9 @@
    const labels={queued:"در صف ساخت",running:"در حال ساخت APK",succeeded:"ساخت موفق",failed:"ساخت ناموفق",timed_out:"زمان ساخت به پایان رسید",cancelled:"ساخت لغو شد"};
    setPreviewStatus(labels[build.status]||"وضعیت ساخت: "+build.status,build.status==="succeeded");
    if(build.status==="succeeded"){
-    logs("Android Build completed. APK size: "+Number(build.artifact&&build.artifact.size_bytes||0).toLocaleString("en-US")+" bytes","log-success");
+    if(!build.artifact||!Number(build.artifact.size_bytes)||! /^[a-f0-9]{64}$/i.test(String(build.artifact.sha256||"")))
+     throw new Error("Build Service موفقیت را اعلام کرد اما مشخصات معتبر APK برنگرداند.");
+    logs("Android Build completed. APK size: "+Number(build.artifact.size_bytes).toLocaleString("en-US")+" bytes · SHA-256: "+build.artifact.sha256,"log-success");
     $("#downloadBuild").hidden=false;
     $("#downloadBuild").onclick=()=>downloadBuildArtifact(buildId).catch(error=>toast("دانلود APK ناموفق بود: "+error.message));
     $("#buildBtn").disabled=false;$("#buildBtn").textContent="ساخت APK دوباره ↓";
@@ -72,8 +87,13 @@
  async function startAndroidBuild(){
   if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){toast("برای ساخت APK باید وارد حساب شوی.");return;}
   const button=$("#buildBtn");
-  button.disabled=true;button.textContent="در حال ثبت درخواست ساخت…";$("#downloadBuild").hidden=true;
+  button.disabled=true;button.textContent="در حال بررسی سرویس ساخت…";$("#downloadBuild").hidden=true;
   try{
+   if($("#sourceEditorContent").dataset.dirty==="true"){
+    logs("Unsaved source changes detected; creating a new immutable Workspace version before building.","log-info");
+    await saveCurrentSourceFile({silent:true});
+   }
+   await assertBuildServiceReady();
    const versionId=await resolveBuildVersion();
    const created=await serviceApi("build","v1/builds",{
     method:"POST",
@@ -86,7 +106,10 @@
    await pollBuild(buildId);
   }catch(error){
    logs("Android Build request failed: "+error.message,"log-warn");
-   toast("ساخت APK شروع نشد: "+error.message);
+   const message=/API Gateway|apiBase|آدرس API/i.test(error.message)
+    ?"آدرس API Gateway برای نسخه وب تنظیم نشده است؛ متغیر APPAM_API_BASE در تنظیمات مخزن GitHub را بررسی کن."
+    :error.message;
+   toast("ساخت APK انجام نشد: "+message);
    button.disabled=false;button.textContent="تلاش دوباره برای ساخت APK";
   }
  }
@@ -404,6 +427,8 @@
   $("#sourceEditorTitle").textContent="ویرایش سورس پروژه";
   $("#sourceEditorPath").textContent=result.file.path;
   $("#sourceEditorContent").value=result.file.content;
+  $("#sourceEditorContent").dataset.savedContent=result.file.content;
+  $("#sourceEditorContent").dataset.dirty="false";
   $("#sourceEditorContent").dataset.contentType=result.file.content_type||"text/plain";
   $("#sourceEditorContent").dataset.path=result.file.path;
   $("#sourceEditorStatus").textContent="آخرین ذخیره: "+Number(result.file.size_bytes||0).toLocaleString("en-US")+" bytes";
@@ -420,21 +445,26 @@
  });
  $("#closeSourceEditor").addEventListener("click",()=>{$("#sourceEditorModal").hidden=true;});
  $("#sourceEditorModal").addEventListener("click",event=>{if(event.target.id==="sourceEditorModal")event.currentTarget.hidden=true;});
- $("#saveSourceFile").addEventListener("click",async()=>{
-  const path=$("#sourceEditorContent").dataset.path;
-  if(!path)return;
+ $("#sourceEditorContent").addEventListener("input",()=>{
+  const editor=$("#sourceEditorContent");
+  editor.dataset.dirty=String(editor.value!==editor.dataset.savedContent);
+  if(editor.dataset.dirty==="true")$("#sourceEditorStatus").textContent="تغییرات ذخیره‌نشده؛ هنگام Build به‌صورت خودکار ذخیره می‌شوند.";
+ });
+ async function saveCurrentSourceFile({silent=false}={}){
+  const editor=$("#sourceEditorContent"),path=editor.dataset.path;
+  if(!path)throw new Error("ابتدا یک فایل از Workspace انتخاب کن.");
+  if(editor.dataset.dirty!=="true")return selectedVersionId;
   const button=$("#saveSourceFile");button.disabled=true;button.textContent="در حال ذخیره…";
   try{
    const result=await serviceApi("projects","v1/projects/"+encodeURIComponent(projectId)+"/files/"+encodeURIComponent(path),{
     method:"PUT",
-    body:JSON.stringify({content:$("#sourceEditorContent").value,
-                         content_type:$("#sourceEditorContent").dataset.contentType||"text/plain"})
+    body:JSON.stringify({content:editor.value,content_type:editor.dataset.contentType||"text/plain"})
    });
    if(!result||!result.version||!result.version.id)throw new Error("سرویس Workspace نسخه ذخیره‌شده را برنگرداند.");
    selectedVersionId=result.version.id;
+   editor.dataset.savedContent=editor.value;editor.dataset.dirty="false";
    $("#sourceEditorStatus").textContent="ذخیره شد · نسخه "+result.version.sequence;
    logs("Source file saved to persistent Workspace: "+path,"log-success");
-   toast("فایل و نسخه جدید پروژه ذخیره شدند.");
    await loadWorkspaceFiles();
    if(previewSession){
     try{
@@ -442,11 +472,15 @@
      previewSession=refreshed.session||refreshed;await loadPreviewDocument();
     }catch(error){logs("Source saved; Preview refresh failed: "+error.message,"log-warn");}
    }
+   if(!silent)toast("فایل و نسخه جدید پروژه ذخیره شدند.");
+   return selectedVersionId;
   }catch(error){
    $("#sourceEditorStatus").textContent="ذخیره ناموفق بود: "+error.message;
-   toast("ذخیره فایل ناموفق بود: "+error.message);
+   if(!silent)toast("ذخیره فایل ناموفق بود: "+error.message);
+   throw error;
   }finally{button.disabled=false;button.textContent="ذخیره فایل و ثبت نسخه";}
- });
+ }
+ $("#saveSourceFile").addEventListener("click",async()=>{try{await saveCurrentSourceFile();}catch(_){} });
  $("#chatForm").addEventListener("submit",async event=>{
   event.preventDefault();
   const value=$("#chatInput").value.trim();

@@ -38,6 +38,11 @@ class KubernetesBuildExecutor:
     def timeout_seconds(self) -> int:
         return int(os.getenv("ANDROID_BUILD_TIMEOUT_SECONDS", "1800"))
 
+    @property
+    def image_pull_secret(self) -> str | None:
+        value = os.getenv("ANDROID_BUILD_IMAGE_PULL_SECRET", "").strip()
+        return value or None
+
     def _load_clients(self) -> None:
         if self.batch_api is not None and self.core_api is not None:
             return
@@ -115,6 +120,10 @@ class KubernetesBuildExecutor:
             host_network=False,
             host_pid=False,
             host_ipc=False,
+            image_pull_secrets=(
+                [client.V1LocalObjectReference(name=self.image_pull_secret)]
+                if self.image_pull_secret else None
+            ),
             security_context=client.V1PodSecurityContext(
                 run_as_non_root=True,
                 run_as_user=10001,

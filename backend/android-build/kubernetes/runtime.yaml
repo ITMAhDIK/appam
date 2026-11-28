@@ -86,6 +86,8 @@ spec:
     spec:
       serviceAccountName: appam-android-build-controller
       automountServiceAccountToken: true
+      imagePullSecrets:
+        - name: appam-ghcr-pull
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -117,6 +119,8 @@ spec:
               value: appam-builds
             - name: ANDROID_BUILD_WORKER_IMAGE
               value: ghcr.io/itmahdik/appam-android-builder:feat-appam-platform-foundation
+            - name: ANDROID_BUILD_IMAGE_PULL_SECRET
+              value: appam-ghcr-pull
             - name: ANDROID_BUILD_TIMEOUT_SECONDS
               value: "1800"
             - name: IDENTITY_JWT_SECRET

@@ -26,12 +26,14 @@ jobs:
           node-version: "20"
       - name: Validate HTML asset references and duplicate IDs
         run: python scripts/validate_frontend.py
+      - name: Test public Pages API configuration
+        run: PYTHONPATH=scripts python -m unittest discover -s scripts/tests -p "test_configure_frontend_api.py"
       - name: Validate Docker Compose configuration and migration dependency graph
         run: docker compose -f backend/compose.yaml config --quiet
       - name: Build production Orchestrator container
         run: docker build -t appam-orchestrator:ci ./backend/orchestrator
       - name: Check JavaScript syntax
-        run: node --check assets/js/config.js && node --check assets/js/auth.js && node --check assets/js/app.js && node --check assets/js/studio.js && node --check assets/js/billing.js && node --check assets/js/admin.js
+        run: node --check assets/js/deployment-config.js && node --check assets/js/config.js && node --check assets/js/auth.js && node --check assets/js/app.js && node --check assets/js/studio.js && node --check assets/js/billing.js && node --check assets/js/admin.js
       - name: Verify Studio does not label design renderer as Android emulator
         run: python scripts/validate_studio_runtime.py
       - name: Test browser Identity session restoration and refresh rotation

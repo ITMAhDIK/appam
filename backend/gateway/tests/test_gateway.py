@@ -115,6 +115,8 @@ def test_orchestrator_plan_routes_are_allowlisted_but_internal_paths_are_not():
 
 
 def test_android_build_routes_are_allowlisted_with_owner_scoped_methods():
+    assert gateway.route_allowed("build", "health", "GET") is True
+    assert gateway.ROUTES["build"].endswith("android-build.appam-builds.svc.cluster.local:8005")
     assert gateway.route_allowed("build", "v1/builds", "POST") is True
     assert gateway.route_allowed("build", "v1/builds", "GET") is True
     assert gateway.route_allowed("build", "v1/builds/build-123", "GET") is True

@@ -15,7 +15,7 @@ ROUTES={
  "orchestrator":os.getenv("ORCHESTRATOR_URL","http://orchestrator:8002"),
  "projects":os.getenv("PROJECTS_URL","http://projects:8003"),
  "billing":os.getenv("BILLING_URL","http://billing:8004"),
- "build":os.getenv("BUILD_URL","http://android-build:8005"),
+ "build":os.getenv("BUILD_URL","http://android-build.appam-builds.svc.cluster.local:8005"),
  "preview":os.getenv("PREVIEW_URL","http://preview:8006"),
  "runtime":os.getenv("ANDROID_RUNTIME_URL","http://android-runtime:8008"),
  "admin":os.getenv("ADMIN_URL","http://admin:8007")}

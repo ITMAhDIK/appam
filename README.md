@@ -33,7 +33,8 @@ This branch contains a working microservice foundation and an integrated browser
 **What is not finished**
 - The Studio chat and file tree are not yet a full code editor or an AI change-request loop; current Save records a workspace checkpoint rather than editing source files.
 - Preview is a safe, declarative browser representation of `appam.preview.json`, not a native Android emulator.
-- Public GitHub Pages cannot access a local Gateway. A public HTTPS Gateway deployment, `assets/js/config.js` URL, exact CORS origin, secrets, SMS/email provider credentials and real AI provider credentials are required before public signup or AI generation can work.
+- Public GitHub Pages cannot access a local Gateway. Set the repository variable `APPAM_API_BASE` under Settings → Secrets and variables → Actions → Variables to the public HTTPS Gateway URL ending in `/api`; the Pages workflow injects it into every page and fails closed when it is missing. The Gateway must allow the exact Pages origin in `GATEWAY_ALLOWED_ORIGINS`.
+- Real APK builds require the independent Android Build API in Kubernetes, an RWX PVC for source/APK files, a separate RWO PVC for its SQLite database, the Identity JWT secret, GHCR pull credentials for both the API and per-build Worker Jobs, and public HTTPS connectivity from the frontend to the Gateway. The Studio button checks Build Service readiness before submitting a real build; it does not simulate success.
 - Actual payment settlement requires live Zarinpal merchant configuration. Release-signed APKs require a separate managed signing service; current build target is a debug APK.
 
 The branch CI exercises PostgreSQL account migration/authentication, service API tests, a free OpenAI-compatible AI sandbox, OTP email through Mailpit, and a real Kotlin APK build. A separate Kubernetes worker smoke job validates the full isolated worker path. Check the latest Actions run before treating any in-progress job as complete.
@@ -57,9 +58,11 @@ Then visit `http://localhost:8000`.
 
 ## Deployment
 
-The Pages workflow successfully builds and uploads the static-site artifact. The GitHub Pages deploy job is still failing before its deployment step starts, so this branch does **not** yet have a verified public Pages URL. The repository's `github-pages` deployment environment/permissions need to be checked in Settings → Environments and Settings → Pages.
+The public Pages URL and deployment status must be verified from the repository's Actions and Settings → Pages. Publishing the static files alone does not deploy the API or Android Build worker.
 
-Even after the frontend is published, signup, AI generation, billing and APK builds will not work on a public page until the backend services are deployed to a public HTTPS host, `assets/js/config.js` is configured with that Gateway URL, and `GATEWAY_ALLOWED_ORIGINS` includes the exact Pages origin. A local Gateway at `localhost:8080` is only for local development.
+Even after the frontend is published, signup, AI generation, billing and APK builds will not work on a public page until the backend services are deployed to a public HTTPS host, repository variable `APPAM_API_BASE` is set to that Gateway URL ending in `/api`, and `GATEWAY_ALLOWED_ORIGINS` includes the exact Pages origin. A local Gateway at `localhost:8080` is only for local development.
+
+The Android Build API and its isolated Worker deploy independently from the Gateway. After configuring the protected GitHub Environment `production` with `KUBE_CONFIG_B64`, `IDENTITY_JWT_SECRET`, `GHCR_USERNAME` and `GHCR_READ_TOKEN`, run the manual `Deploy Android Build to Production` workflow from the default branch. The cluster must provide a default StorageClass supporting `ReadWriteMany` for source/APK data and `ReadWriteOnce` for the controller database, and Projects must be reachable at `projects.appam.svc.cluster.local:8003`. The workflow publishes immutable API and Worker images, creates the GHCR pull secret for the API and per-build Jobs, waits for both PVCs, then updates Gateway `BUILD_URL` to the Build service's cross-namespace DNS name.
 
 ## Security requirements before production
 
