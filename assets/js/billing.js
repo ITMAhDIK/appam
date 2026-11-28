@@ -11,9 +11,6 @@
  function hideNotice(){const el=$("#billingNotice");el.hidden=true;el.textContent="";}
  function key(prefix){const id=window.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);return prefix+"-"+id;}
  async function api(path,options={}){
-  const headers={...(options.headers||{})};
-  if(token)headers.Authorization="Bearer "+token;
-  if(options.body)headers["Content-Type"]="application/json";
   if(!window.AppamAuth)throw new Error("Auth client is unavailable.");
   return window.AppamAuth.request("billing",path,options);
  }
