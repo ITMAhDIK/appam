@@ -34,6 +34,7 @@
 
   const pendingKey = "appam.pendingAuthChallenge";
   let authMode = "login";
+  const requestedReturn = new URLSearchParams(location.search).get("return") || "";
   let authState = "credentials";
   let pendingChallenge = null;
   let pendingAction = null;
@@ -98,6 +99,11 @@
   }
 
   function resumePendingAction() {
+    if (requestedReturn.startsWith("/studio.html") && !requestedReturn.startsWith("//") &&
+        !requestedReturn.includes("\\\\") && !requestedReturn.includes("\\u0000")) {
+      location.assign(requestedReturn);
+      return;
+    }
     const action = pendingAction;
     pendingAction = null;
     close($("#authModal"));
@@ -607,4 +613,9 @@
     setAuthView("verify");
   }
   refreshAuthState();
+  if (new URLSearchParams(location.search).get("auth") === "login") {
+    authMode = "login";
+    setAuthView("credentials");
+    open("authModal");
+  }
 })();
