@@ -28,7 +28,7 @@ The Deployment intentionally uses one replica and a ReadWriteOnce data claim bec
 - `GET /v1/runtime/capabilities`: reports all emulator capabilities as true only when the Emulator binary, ADB, readable/writable `/dev/kvm`, and `emulator -accel-check` are all healthy.
 - `POST /v1/runtime/sessions`: accepts an APK body using `application/vnd.android.package-archive`, plus `X-Appam-Project-Id` and `X-Appam-Build-Id`. The request must carry a valid Identity access token.
 - `GET /v1/runtime/sessions/{id}` and `DELETE /v1/runtime/sessions/{id}`: owner-scoped session status and stop.
-- `WS /v1/runtime/sessions/{id}/stream?access_token=...`: binary JPEG frames and JSON `tap`/`swipe` commands.
+- `WS /v1/runtime/sessions/{id}/stream`: binary JPEG frames and JSON `tap`/`swipe` commands. The browser sends the short-lived-in-memory Identity access token as a WebSocket subprotocol (not in the URL).
 
 Every session gets a distinct AVD, emulator port, APK installation and ADB serial. APK size, active sessions, per-user sessions, boot time and touch coordinates are bounded. On service restart, in-memory Emulator processes are not considered recoverable; persisted active sessions are marked `interrupted`.
 
