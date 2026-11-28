@@ -1,7 +1,7 @@
 """Password recovery routes with non-enumerating requests and one-time challenges."""
 from __future__ import annotations
 import hashlib, hmac, os, secrets, sqlite3, time, uuid
-from pathlib import Path
+from database import connect_database
 from fastapi import APIRouter, HTTPException
 from pwdlib import PasswordHash
 from pydantic import BaseModel, Field
@@ -15,10 +15,10 @@ TTL = int(os.getenv("IDENTITY_PASSWORD_RESET_TTL_SECONDS", "600"))
 COOLDOWN = int(os.getenv("IDENTITY_OTP_RESEND_COOLDOWN_SECONDS", "60"))
 
 def connect():
-    path=Path(DB_PATH); path.parent.mkdir(parents=True,exist_ok=True)
-    conn=sqlite3.connect(str(path),timeout=15); conn.row_factory=sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON"); conn.execute("PRAGMA busy_timeout=15000")
-    return conn
+    return connect_database(
+        database_url=os.getenv("IDENTITY_DATABASE_URL"),
+        database_path=DB_PATH,
+    )
 
 def code_hash(cid, code):
     return hmac.new(PEPPER.encode(),f"{cid}:{code}".encode(),hashlib.sha256).hexdigest()
@@ -48,7 +48,7 @@ class ResetConfirm(BaseModel):
 def resend_verification(payload: ResendVerification):
     conn=connect()
     try:
-        old=conn.execute("SELECT v.user_id,u.contact_type,u.contact,u.is_verified FROM verification_challenges v JOIN users u ON u.id=v.user_id WHERE v.id=?",(payload.challenge_id,)).fetchone()
+        old=conn.execute("SELECT v.user_id,u.contact_type,u.contact,u.is_verified FROM verification_challenges v JOIN users u ON u.id=v.user_id WHERE v.id=?" + (" FOR UPDATE OF v, u" if conn.is_postgres else ""),(payload.challenge_id,)).fetchone()
         if not old or old["is_verified"]:
             raise HTTPException(404,"Verification challenge not found.")
         now=int(time.time())
@@ -73,8 +73,8 @@ def request_reset(payload: ResetRequest):
     except ValueError: return {"accepted":True}
     conn=connect()
     try:
-        user=conn.execute("SELECT id FROM users WHERE contact=? AND is_active=1 AND is_verified=1",(contact,)).fetchone()
-        if not user: return {"accepted":True}
+        user=conn.execute("SELECT id FROM users WHERE contact=? AND is_active=1 AND is_verified=1" + (" FOR UPDATE" if conn.is_postgres else ""),(contact,)).fetchone()
+        if not user: return {"accepted":True,"challenge_id":str(uuid.uuid4()),"expires_in":TTL}
         now=int(time.time())
         last=conn.execute("SELECT created_at FROM password_reset_challenges WHERE user_id=? ORDER BY created_at DESC LIMIT 1",(user["id"],)).fetchone()
         if last and now-last["created_at"]<COOLDOWN: return {"accepted":True}
@@ -85,7 +85,7 @@ def request_reset(payload: ResetRequest):
     finally: conn.close()
     try: deliver_otp(kind=kind,destination=contact,code=code,purpose="password reset")
     except Exception as exc: raise HTTPException(503,"Password reset delivery is temporarily unavailable.") from exc
-    result={"accepted":True}
+    result={"accepted":True,"challenge_id":cid,"expires_in":TTL}
     if os.getenv("APP_ENV","development").lower()!="production":
         result.update({"development_challenge_id":cid,"development_verification_code":code})
     return result
@@ -97,7 +97,7 @@ def confirm_reset(payload: ResetConfirm):
     conn=connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row=conn.execute("SELECT * FROM password_reset_challenges WHERE id=?",(payload.challenge_id,)).fetchone()
+        row=conn.execute("SELECT * FROM password_reset_challenges WHERE id=?" + (" FOR UPDATE" if conn.is_postgres else ""),(payload.challenge_id,)).fetchone()
         now=int(time.time())
         if not row or row["consumed_at"] or row["expires_at"]<now or row["attempts"]>=5:
             raise HTTPException(400,"Reset challenge is invalid or expired.")
