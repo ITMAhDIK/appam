@@ -36,7 +36,7 @@ In non-production environments, signup responses include `development_verificati
 - User active-state check on authenticated requests.
 - Parameterized SQL and foreign-key constraints.
 
-## Production blockers / next hardening
+## First administrator bootstrap\n\nAfter a user has registered and verified their contact, run this command from the identity service container:\n\n\\`\\`\\`bash\npython bootstrap_admin.py admin@example.com\n\\`\\`\\`\n\nThe script requires console access to the service and deliberately does not expose a public first-admin endpoint.\n\n## Production blockers / next hardening
 - Replace SQLite with PostgreSQL and use Alembic migrations before horizontal scaling.
 - Configure real SMS/email delivery, resend cooldowns, provider callbacks and delivery observability.
 - Move login throttling to Redis for multi-replica consistency and add IP/device-level throttles at the gateway.
