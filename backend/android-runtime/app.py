@@ -684,6 +684,9 @@ async def runtime_stream(websocket: WebSocket, session_id: str):
         return
     except WebSocketDisconnect:
         return
+    except (ValueError, TypeError):
+        await websocket.close(code=4401)
+        return
     except HTTPException as exc:
         await websocket.close(code=4401 if exc.status_code == 4401 else 4404)
         return
