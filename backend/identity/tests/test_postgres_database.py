@@ -20,67 +20,6 @@ def test_postgresql_signup_verification_login_refresh_and_password_reset(tmp_pat
         finally:
             connection.close()
 
-        # Verify that accounts from the previous SQLite-backed release can be preserved.
-        from migrate_sqlite_to_postgres import migrate_sqlite_to_postgres
-
-        postgres_dsn = identity.IDENTITY_DATABASE_URL
-        previous_database_path = identity.DATABASE_PATH
-        legacy_database_path = tmp_path / "legacy-identity.sqlite3"
-        identity.IDENTITY_DATABASE_URL = ""
-        identity.DATABASE_PATH = str(legacy_database_path)
-        try:
-            identity.init_db()
-            legacy_user_id = "legacy-" + uuid.uuid4().hex
-            legacy_contact = "legacy-user@example.com"
-            now = int(time.time())
-            with identity.db() as legacy:
-                legacy.execute(
-                    """INSERT INTO users(
-                           id,contact_type,contact,password_hash,is_verified,is_active,created_at,updated_at
-                       ) VALUES(?,?,?,?,?,?,?,?)""",
-                    (
-                        legacy_user_id,
-                        "email",
-                        legacy_contact,
-                        identity.password_hash.hash("LegacyPass123"),
-                        1,
-                        1,
-                        now,
-                        now,
-                    ),
-                )
-                legacy_role = legacy.execute(
-                    "SELECT id FROM roles WHERE name='user'"
-                ).fetchone()
-                legacy.execute(
-                    "INSERT INTO user_roles(user_id,role_id) VALUES(?,?)",
-                    (legacy_user_id, legacy_role["id"]),
-                )
-                legacy.execute(
-                    "INSERT INTO login_attempts(contact,attempted_at,succeeded) VALUES(?,?,?)",
-                    (legacy_contact, now, 1),
-                )
-        finally:
-            identity.IDENTITY_DATABASE_URL = postgres_dsn
-            identity.DATABASE_PATH = previous_database_path
-
-        migration = migrate_sqlite_to_postgres(legacy_database_path, postgres_dsn)
-        assert migration["status"] == "migrated"
-        assert migration["counts"]["users"] == 1
-        assert migration["counts"]["user_roles"] == 1
-        with identity.db() as migrated:
-            legacy = migrated.execute(
-                "SELECT id,contact,is_verified FROM users WHERE id=?",
-                (legacy_user_id,),
-            ).fetchone()
-            assert legacy["contact"] == legacy_contact
-            assert legacy["is_verified"] == 1
-            assert identity.roles_for(migrated, legacy_user_id) == ["user"]
-            assert migrated.execute(
-                "SELECT COUNT(*) AS n FROM login_attempts WHERE contact=?",
-                (legacy_contact,),
-            ).fetchone()["n"] == 1
-
         # Migrate an old SQLite profile and its dependent auth records first.
         from migrate_sqlite_to_postgres import migrate_sqlite_to_postgres
 
