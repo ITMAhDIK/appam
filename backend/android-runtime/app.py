@@ -139,28 +139,36 @@ def decode_access_token(value: str) -> dict:
     return {"id": claims["sub"]}
 
 
+ALLOW_SOFTWARE_ACCELERATION = os.getenv("ANDROID_RUNTIME_ALLOW_SOFTWARE_ACCELERATION", "false").lower() in ("1", "true", "yes")
+ACCELERATOR_MODE = os.getenv("ANDROID_RUNTIME_ACCELERATOR", "auto").strip().lower()
+EMULATOR_MEMORY_MB = int(os.getenv("ANDROID_RUNTIME_EMULATOR_MEMORY_MB", "1536"))
+EMULATOR_CORES = int(os.getenv("ANDROID_RUNTIME_EMULATOR_CORES", "2"))
+
+def android_sdk_preflight() -> tuple[bool, str]:
+    required = (
+        (EMULATOR_BIN, "Android Emulator binary"),
+        (ADB_BIN, "Android Debug Bridge"),
+        (AVDMANAGER_BIN, "Android Virtual Device Manager"),
+        (AAPT_BIN, "Android package inspection tool (aapt)"),
+        (ANDROID_HOME / "system-images" / "android-36" / "google_apis" / "x86_64", "Android 36 x86_64 Google APIs system image"),
+    )
+    for path, label in required:
+        if not path.exists():
+            return False, f"{label} is missing: {path}"
+    return True, "Android SDK and Android 36 emulator image are available."
+
+
 def detect_kvm() -> tuple[bool, str]:
-    if not EMULATOR_BIN.is_file():
-        return False, "Android Emulator binary is missing."
-    if not ADB_BIN.is_file():
-        return False, "Android Debug Bridge is missing."
-    if not AVDMANAGER_BIN.is_file():
-        return False, "Android Virtual Device Manager is missing."
-    if not AAPT_BIN.is_file():
-        return False, "Android package inspection tool (aapt) is missing."
-    system_image_dir = ANDROID_HOME / "system-images" / "android-36" / "google_apis" / "x86_64"
-    if not system_image_dir.is_dir():
-        return False, "Required Android 35 x86_64 Google APIs system image is missing."
+    sdk_ready, sdk_detail = android_sdk_preflight()
+    if not sdk_ready:
+        return False, sdk_detail
     kvm_path = Path("/dev/kvm")
     if not kvm_path.exists():
         return False, "KVM device /dev/kvm is not mounted into the Runtime Service."
     if not os.access(kvm_path, os.R_OK | os.W_OK):
         return False, "Runtime Service cannot read and write /dev/kvm."
     try:
-        result = __import__("subprocess").run(
-            [str(EMULATOR_BIN), "-accel-check"],
-            capture_output=True, text=True, timeout=15, check=False,
-        )
+        result = __import__("subprocess").run([str(EMULATOR_BIN), "-accel-check"], capture_output=True, text=True, timeout=15, check=False)
     except Exception as exc:
         return False, f"Android Emulator acceleration check failed: {exc}"
     if result.returncode != 0:
@@ -168,22 +176,42 @@ def detect_kvm() -> tuple[bool, str]:
     return True, (result.stdout or "KVM acceleration is available.").strip()[-500:]
 
 
+def resolve_acceleration() -> tuple[str | None, str]:
+    if ACCELERATOR_MODE not in ("auto", "kvm", "software"):
+        return None, "ANDROID_RUNTIME_ACCELERATOR must be auto, kvm, or software."
+    kvm_ready, kvm_detail = detect_kvm()
+    if ACCELERATOR_MODE in ("auto", "kvm") and kvm_ready:
+        return "kvm", kvm_detail
+    if ACCELERATOR_MODE == "kvm":
+        return None, kvm_detail
+    if APP_ENV == "production":
+        return None, "Production Android Runtime requires hardware KVM acceleration."
+    if not ALLOW_SOFTWARE_ACCELERATION:
+        return None, kvm_detail + " Enable software acceleration explicitly for local development."
+    sdk_ready, sdk_detail = android_sdk_preflight()
+    if not sdk_ready:
+        return None, sdk_detail
+    return "software", "Android Emulator is available with software acceleration. This mode is for development only."
+
+
 def runtime_capabilities() -> dict:
-    kvm, detail = detect_kvm()
+    mode, detail = resolve_acceleration()
+    ready = mode in ("kvm", "software")
+    kvm = mode == "kvm"
     return {
         "service": "android-runtime",
-        "status": "ready" if kvm else "unavailable",
+        "status": "ready" if ready else "unavailable",
         "kvm": kvm,
-        "android_emulator": kvm,
-        "apk_execution": kvm,
-        "screen_stream": kvm,
-        "touch_input": kvm,
+        "hardware_acceleration": kvm,
+        "acceleration_mode": mode,
+        "android_emulator": ready,
+        "apk_execution": ready,
+        "screen_stream": ready,
+        "touch_input": ready,
         "adb": ADB_BIN.is_file(),
         "max_active_sessions": MAX_ACTIVE_SESSIONS,
         "message": detail,
     }
-
-
 
 class RuntimeSessionRequest(BaseModel):
     project_id: str = Field(min_length=1, max_length=80)
@@ -397,10 +425,14 @@ async def start_session(session_id: str) -> sqlite3.Row:
     await create_avd(avd_name)
 
     log_handle = (session_dir / "emulator.log").open("ab")
+    acceleration, acceleration_detail = resolve_acceleration()
+    if acceleration not in ("kvm", "software"):
+        raise RuntimeError(f"Android Emulator acceleration is unavailable: {acceleration_detail}")
     command = [
         str(EMULATOR_BIN), "-avd", avd_name, "-port", str(row["emulator_port"]),
         "-datadir", str(avd_data), "-no-window", "-no-audio", "-no-boot-anim",
-        "-gpu", "swiftshader_indirect", "-accel", "on", "-memory", "1536", "-cores", "2",
+        "-gpu", "swiftshader_indirect", "-accel", "on" if acceleration == "kvm" else "off",
+        "-memory", str(EMULATOR_MEMORY_MB), "-cores", str(EMULATOR_CORES),
         "-no-snapshot", "-wipe-data", "-no-metrics",
     ]
     process = await asyncio.create_subprocess_exec(
@@ -527,7 +559,7 @@ async def create_runtime_session(
     user: dict = Depends(current_user),
 ):
     capabilities = runtime_capabilities()
-    if not capabilities["kvm"]:
+    if capabilities["status"] != "ready":
         raise HTTPException(status_code=503, detail=capabilities["message"])
     if not authorization:
         raise HTTPException(status_code=401, detail="Authentication required.")
