@@ -79,6 +79,12 @@ pages = read(".github/workflows/pages.yml")
 assert "branches: [main]" in pages
 assert "if: github.ref == 'refs/heads/main'" in pages
 
+cleanup_script = read("scripts/cancel_stale_appam_ci_runs.ps1")
+assert "gh pr view 1" in cleanup_script
+assert "gh run cancel" in cleanup_script
+assert "run.event -eq " + '"pull_request"' in cleanup_script
+assert "run.headSha -eq $KeepHeadSha" in cleanup_script
+
 node_probe = read("scripts/prepare_android_kvm_node.sh")
 assert "test -c /dev/kvm" in node_probe
 assert "kubectl label node" in node_probe
