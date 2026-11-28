@@ -198,11 +198,55 @@
   const first=tree.querySelector("[data-file]");
   if(first){first.classList.add("active");$("#selectedFile").textContent=first.dataset.file;}
  }
- $(".file-tree").addEventListener("click",event=>{
+ async function openSourceFile(path){
+  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession())throw new Error("برای مشاهده فایل باید وارد حساب شوی.");
+  const result=await serviceApi("projects","v1/projects/"+encodeURIComponent(projectId)+"/files/"+encodeURIComponent(path));
+  if(!result||!result.file||typeof result.file.content!=="string")throw new Error("محتوای فایل از Workspace دریافت نشد.");
+  $("#sourceEditorTitle").textContent="ویرایش سورس پروژه";
+  $("#sourceEditorPath").textContent=result.file.path;
+  $("#sourceEditorContent").value=result.file.content;
+  $("#sourceEditorContent").dataset.contentType=result.file.content_type||"text/plain";
+  $("#sourceEditorContent").dataset.path=result.file.path;
+  $("#sourceEditorStatus").textContent="آخرین ذخیره: "+Number(result.file.size_bytes||0).toLocaleString("en-US")+" bytes";
+  $("#sourceEditorModal").hidden=false;
+  $("#sourceEditorContent").focus();
+ }
+ $(".file-tree").addEventListener("click",async event=>{
   const button=event.target.closest("[data-file]");
   if(!button)return;
   document.querySelectorAll(".file-tree [data-file]").forEach(item=>item.classList.toggle("active",item===button));
   $("#selectedFile").textContent=button.dataset.file;
+  try{await openSourceFile(button.dataset.file);}
+  catch(error){toast("بازکردن فایل ناموفق بود: "+error.message);}
+ });
+ $("#closeSourceEditor").addEventListener("click",()=>{$("#sourceEditorModal").hidden=true;});
+ $("#sourceEditorModal").addEventListener("click",event=>{if(event.target.id==="sourceEditorModal")event.currentTarget.hidden=true;});
+ $("#saveSourceFile").addEventListener("click",async()=>{
+  const path=$("#sourceEditorContent").dataset.path;
+  if(!path)return;
+  const button=$("#saveSourceFile");button.disabled=true;button.textContent="در حال ذخیره…";
+  try{
+   const result=await serviceApi("projects","v1/projects/"+encodeURIComponent(projectId)+"/files/"+encodeURIComponent(path),{
+    method:"PUT",
+    body:JSON.stringify({content:$("#sourceEditorContent").value,
+                         content_type:$("#sourceEditorContent").dataset.contentType||"text/plain"})
+   });
+   if(!result||!result.version||!result.version.id)throw new Error("سرویس Workspace نسخه ذخیره‌شده را برنگرداند.");
+   selectedVersionId=result.version.id;
+   $("#sourceEditorStatus").textContent="ذخیره شد · نسخه "+result.version.sequence;
+   logs("Source file saved to persistent Workspace: "+path,"log-success");
+   toast("فایل و نسخه جدید پروژه ذخیره شدند.");
+   await loadWorkspaceFiles();
+   if(previewSession){
+    try{
+     const refreshed=await api("/v1/previews/"+encodeURIComponent(previewSession.id)+"/refresh",{method:"POST"});
+     previewSession=refreshed.session||refreshed;await loadPreviewDocument();
+    }catch(error){logs("Source saved; Preview refresh failed: "+error.message,"log-warn");}
+   }
+  }catch(error){
+   $("#sourceEditorStatus").textContent="ذخیره ناموفق بود: "+error.message;
+   toast("ذخیره فایل ناموفق بود: "+error.message);
+  }finally{button.disabled=false;button.textContent="ذخیره فایل و ثبت نسخه";}
  });
  $("#chatForm").addEventListener("submit",async event=>{
   event.preventDefault();
