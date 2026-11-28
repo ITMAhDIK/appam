@@ -47,9 +47,9 @@ def deliver_otp(*, kind: str, destination: str, code: str, purpose: str) -> None
         message.set_content(body)
         port = int(os.getenv("SMTP_PORT", "587"))
         use_tls = os.getenv("SMTP_USE_TLS", "true").strip().lower() in ("1", "true", "yes")
-        if APP_ENV := os.getenv("APP_ENV", "development").lower():
-            if APP_ENV == "production" and not use_tls:
-                raise DeliveryConfigurationError("SMTP TLS must remain enabled in production.")
+        app_env = os.getenv("APP_ENV", "development").lower()
+        if app_env == "production" and not use_tls:
+            raise DeliveryConfigurationError("SMTP TLS must remain enabled in production.")
         username = os.getenv("SMTP_USERNAME", "")
         if username and not use_tls:
             raise DeliveryConfigurationError("SMTP authentication requires TLS.")

@@ -9,7 +9,6 @@ import os
 import re
 import sys
 import tempfile
-import time
 import uuid
 from pathlib import Path
 
@@ -35,7 +34,7 @@ async def read_delivered_code(recipient: str) -> str:
     base_url = os.getenv("MAILPIT_API_URL", "http://127.0.0.1:8025").rstrip("/")
     async with httpx.AsyncClient(timeout=5.0) as mailpit:
         for _ in range(30):
-            response = await mailpit.get(f"{base_url}/view/latest.txt")
+            response = await mailpit.get(f"{base_url}/api/v1/message/latest/raw")
             if response.status_code == 200 and recipient.lower() in response.text.lower():
                 match = re.search(r"code is\s+(\d{6})", response.text, flags=re.IGNORECASE)
                 if match:
