@@ -36,7 +36,7 @@ Before enabling the GitHub Actions `production` environment, add these environme
 
 Configure required reviewers on the GitHub `production` environment. Verify a KVM node first by running `scripts/prepare_android_kvm_node.sh <node-name>` from a workstation with the target Production kubeconfig. The script schedules a privileged probe on that exact node, verifies that `/dev/kvm` is a readable/writable character device, and only then applies the node label and taint. The deployment workflow fails closed if no Ready KVM-labelled node or existing Build/Gateway Service is present.
 
-To deploy, run the manual `Deploy Android Runtime to Production` workflow and explicitly select `deploy-production`. This repository change does not contain your cluster kubeconfig or Production Identity/GHCR secrets, so no Production resource is changed merely by merging the workflow.
+To deploy, run the manual `Deploy Android Runtime to Production` workflow and explicitly select `deploy-production`. Because GitHub's Actions UI exposes the `Run workflow` button only after a `workflow_dispatch` workflow exists on the default branch, merge this PR after CI is green before launching that workflow from `main`. This repository change does not contain your cluster kubeconfig or Production Identity/GHCR secrets, so no Production resource is changed merely by merging the workflow.
 
 ## API contract
 
