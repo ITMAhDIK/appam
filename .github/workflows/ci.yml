@@ -125,7 +125,7 @@ jobs:
           packages: "platform-tools"
       - name: Install Android SDK platform and build tools
         run: |
-          yes | sdkmanager --licenses >/dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
       - name: Set up Gradle 9.6.0
         uses: gradle/actions/setup-gradle@v4
@@ -144,8 +144,8 @@ jobs:
       - name: Install Android Emulator runtime and API 35 system image
         run: |
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager "emulator" "system-images;android-35;google_apis;x86_64" "build-tools;36.0.0"
-          echo "no" | avdmanager create avd --name appam-ci --package "system-images;android-35;google_apis;x86_64" --device pixel_2 --force
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "system-images;android-35;google_apis;x86_64" "build-tools;36.0.0"
+          echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name appam-ci --package "system-images;android-35;google_apis;x86_64" --device pixel_2 --force
       - name: Boot real Android Emulator, install APK and exercise touch input
         timeout-minutes: 12
         run: |
@@ -153,10 +153,10 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd appam-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel auto -no-snapshot -wipe-data > "$RUNNER_TEMP/emulator-output/emulator.log" 2>&1 &
           "$ANDROID_HOME/platform-tools/adb" wait-for-device
           for i in $(seq 1 120); do
-            if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r')" = "1" ]; then break; fi
+            if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then break; fi
             sleep 2
           done
-          test "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\\r')" = "1"
+          test "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = "1"
           APK="$RUNNER_TEMP/appam-output/app-debug.apk"
           PACKAGE="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
           ACTIVITY="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p")"
