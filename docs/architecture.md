@@ -19,12 +19,13 @@ Appam is developed as independently deployable services with explicit ownership 
 
 1. A user creates a project through Project & Workspace.
 2. Orchestrator verifies project ownership using the user's Identity access token.
-3. Orchestrator invokes the configured managed model and selected agent roles sequentially, validates Developer output (and QA approval when selected), then persists the proposal, role outputs and generated file manifest. No workspace writes occur at this point.
+3. The Product, Architect and UI/UX planning roles invoke the managed model and prepare the proposal. No source files are generated and no workspace writes occur at this point.
 4. The user explicitly approves the proposal.
-5. Orchestrator applies the complete file set through the workspace batch API.
-6. Project & Workspace applies all file upserts atomically and records one immutable version. The plan ID is the idempotency key for safe retries.
-7. A revision request regenerates a proposal but does not modify files; a new explicit approval is required.
-8. Android Build will later consume a selected workspace version and produce an APK.
+5. Only after approval, Developer, QA, Debugger and Release roles run sequentially using the planning outputs as context. Developer output is validated and QA rejection blocks the write.
+6. Orchestrator applies the complete file set through the workspace batch API.
+7. Project & Workspace applies all file upserts atomically and records one immutable version. The plan ID is the idempotency key for safe retries.
+8. A revision request reruns planning roles but does not modify files; a new explicit approval is required before execution roles run again.
+9. Android Build will later consume a selected workspace version and produce an APK.
 
 ## Deployment constraints
 
