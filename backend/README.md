@@ -30,7 +30,7 @@ The build endpoint accepts an owned `project_id` and immutable `project_version_
 
 ## Website authentication and user database
 
-The public website calls Identity and Projects through the API Gateway; browser code never connects directly to PostgreSQL. The Identity service owns user credentials and sessions in PostgreSQL 16 (the persistent `identity_db_data` volume). Projects remain owned by the separate Project & Workspace service and its own persistent database boundary, as expected in a microservice architecture.
+The public website calls Identity and Projects through the API Gateway; browser code never connects directly to PostgreSQL. The Identity service owns user credentials and sessions in PostgreSQL 16 (the persistent `identity_db_data` volume). A one-shot `identity-migrate` service creates the schema and migrates any former SQLite account data before the Identity API and Gateway are allowed to start. Projects remain owned by the separate Project & Workspace service and its own persistent database boundary, as expected in a microservice architecture.
 
 The landing page supports email or Iranian mobile signup, Argon2id password hashing, contact OTP verification, resend cooldown, login, automatic access-token refresh, logout, password reset, and owner-scoped project creation. Development/test OTP values are returned only outside production. Production OTP delivery requires Kavenegar SMS or TLS-enabled SMTP credentials.
 
@@ -41,8 +41,8 @@ cd backend
 cp .env.example .env
 # Replace IDENTITY_POSTGRES_PASSWORD, IDENTITY_JWT_SECRET and IDENTITY_OTP_PEPPER.
 docker compose up --build -d
-# When upgrading from the previous SQLite-backed release, migrate old accounts once:
-docker compose exec identity python migrate_sqlite_to_postgres.py
+# The identity-migrate one-shot service runs before Identity/Gateway start.
+# It preserves any previous SQLite-backed accounts and safely skips on a fresh install.
 ```
 
 Serve the frontend on `http://localhost:8000` (for example, from the repository root with `python -m http.server 8000`). For a public site, configure `assets/js/config.js` with the public HTTPS Gateway base URL ending in `/api`, and set `GATEWAY_ALLOWED_ORIGINS` to the exact frontend origin. GitHub Pages cannot reach a developer's localhost.
