@@ -407,25 +407,38 @@
     project.planId = plan.id || project.planId;
     project.planState = plan.state || "awaiting_approval";
     const outputs = plan.agent_results || {};
-    const labels = {
-      product: "تحلیل محصول",
-      architect: "معماری فنی",
-      uiux: "طراحی تجربه کاربری"
-    };
-    const sections = Object.entries(labels)
-      .filter(([key]) => outputs[key])
-      .map(([key, label]) => {
-        const raw = outputs[key];
-        const value = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
-        return "<h4>" + escapeHtml(label) + "</h4><p>" +
-          escapeHtml(String(value).slice(0, 2600)).replace(/\n/g, "<br>") + "</p>";
-      }).join("");
-    const summary = proposal.summary || outputs.product || "طرح پیشنهادی آماده شد.";
+    const product = outputs.product;
+    if (!product || typeof product !== "object" || !Array.isArray(product.target_users) ||
+        !Array.isArray(product.mvp_features) || !Array.isArray(product.user_stories) ||
+        !Array.isArray(product.acceptance_criteria) || !product.summary) {
+      throw new Error("طرح دریافتی ناقص است؛ سرویس هوش مصنوعی باید یک طرح ساختاریافته و کامل برگرداند.");
+    }
+    const list = (items, renderItem) => "<ul>" + items.map(renderItem).join("") + "</ul>";
+    const section = (label, value) => "<h4>" + label + "</h4><p>" +
+      escapeHtml(String(value || "—")).replace(/\n/g, "<br>") + "</p>";
+    const features = list(product.mvp_features, item =>
+      "<li><b>" + escapeHtml(item.name) + "</b> — " + escapeHtml(item.description) +
+      " <small>(" + escapeHtml(item.priority) + ")</small></li>");
+    const stories = list(product.user_stories, item =>
+      "<li><b>" + escapeHtml(item.role) + "</b>: " + escapeHtml(item.action) +
+      "؛ " + escapeHtml(item.benefit) + "</li>");
+    const criteria = list(product.acceptance_criteria, item => "<li>" + escapeHtml(item) + "</li>");
+    const users = list(product.target_users, item => "<li>" + escapeHtml(item) + "</li>");
+    const extras = [["معماری فنی", outputs.architect], ["طراحی تجربه کاربری", outputs.uiux]]
+      .filter(([, value]) => value).map(([label, value]) =>
+        section(label, typeof value === "string" ? value : JSON.stringify(value, null, 2))).join("");
     $("#planContent").innerHTML =
-      "<h4>" + (isRevision ? "طرح بازنگری‌شده" : "خلاصه طرح تولیدشده با هوش مصنوعی") +
-      "</h4><p>" + escapeHtml(String(summary).slice(0, 3000)).replace(/\n/g, "<br>") + "</p>" +
-      sections +
-      "<h4>مراحل بعدی</h4><p>پس از تأیید، Developer و QA کد پروژه را تولید و بررسی می‌کنند و فایل‌ها در فضای کاری حساب تو ذخیره می‌شوند.</p>";
+      "<h4>" + (isRevision ? "طرح بازنگری‌شده" : "طرح محصول تولیدشده با هوش مصنوعی") + "</h4>" +
+      section("نام اپلیکیشن", product.app_name) +
+      section("خلاصه محصول", proposal.summary || product.summary) +
+      "<h4>کاربران هدف</h4>" + users +
+      section("مسئله", product.problem) + section("راهکار", product.solution) +
+      "<h4>امکانات نسخه اولیه (MVP)</h4>" + features +
+      "<h4>سناریوهای کاربری</h4>" + stories +
+      "<h4>معیارهای پذیرش و تست</h4>" + criteria +
+      "<h4>فرضیات</h4>" + list(product.assumptions, item => "<li>" + escapeHtml(item) + "</li>") +
+      "<h4>پرسش‌های باز</h4>" + list(product.open_questions, item => "<li>" + escapeHtml(item) + "</li>") +
+      extras + "<p>پس از تأیید، ایجنت‌های Developer و QA سورس پروژه را تولید و بررسی می‌کنند.</p>";
     $("#chosenModel").textContent = plan.provider_model
       ? "مدل سرور: " + plan.provider_model
       : "مدل نهایی از تنظیمات امن سرور انتخاب می‌شود.";
