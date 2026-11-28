@@ -127,7 +127,8 @@
   $("#previewModeLabel").textContent=active?"Android Emulator · اجرای واقعی":"حالت طراحی · بدون اجرای APK";
  }
  async function waitForRuntimeSession(sessionId){
-  const deadline=Date.now()+240000;
+  const bootSeconds=Number(runtimeCapabilities&&runtimeCapabilities.boot_timeout_seconds||180);
+  const deadline=Date.now()+(Math.max(180,bootSeconds)*1000)+420000;
   while(Date.now()<deadline){
    const result=await serviceApi("runtime","v1/runtime/sessions/"+encodeURIComponent(sessionId));
    const session=result.session||result;
@@ -147,6 +148,10 @@
  }
  async function connectRuntimeStream(sessionId){
   if(runtimeSocket){runtimeSocket.close();runtimeSocket=null;}
+  if(!window.AppamAuth||typeof window.AppamAuth.refreshSession!=="function"||
+     !(await window.AppamAuth.refreshSession())){
+   throw new Error("نشست ورود منقضی شده است؛ دوباره وارد حساب شو و اتصال Emulator را برقرار کن.");
+  }
   const canvas=$("#runtimeScreen"),context=canvas.getContext("2d");
   $("#runtimeStreamStatus").textContent="در حال اتصال به تصویر زنده…";
   const socket=new WebSocket(runtimeWebSocketUrl(sessionId));
