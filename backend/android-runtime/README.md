@@ -19,13 +19,13 @@ Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. For Compose, pass
 2. Confirm `/dev/kvm` exists and is readable/writable by the container runtime.
 3. Label only that worker: `kubectl label node <node-name> appam.io/kvm=true`. Add the matching `appam.io/kvm:NoSchedule` taint if dedicated placement is required.
 4. Build and publish `ghcr.io/itmahdik/appam-android-runtime:<tag>`, create the `appam-runtime-secrets` Secret with key `identity-jwt-secret` containing the exact Identity JWT secret, then review and apply `kubernetes/deployment.yaml`.
-5. Configure Gateway's `ANDROID_RUNTIME_URL` as `http://android-runtime.appam-runtime.svc.cluster.local:8008`.
+5. Configure Gateway's `ANDROID_RUNTIME_URL` as `http://android-runtime.appam-runtime.svc.cluster.local:8008`. Set Runtime's `BUILD_URL` to the Build API's Kubernetes DNS name; for example, use `http://android-build.<build-namespace>.svc.cluster.local:8005` when Build Service is in a different namespace.
 
 The Deployment intentionally uses one replica and a ReadWriteOnce data claim because active emulator process handles are owned by that Runtime Service instance. Do not scale it horizontally until session scheduling and shared state are moved to a dedicated runtime coordinator. The privileged KVM mount is limited to this service and should only be used on a dedicated, trusted node pool.
 
 ## API contract
 
-- `GET /v1/runtime/capabilities`: reports all emulator capabilities as true only when the Emulator binary, ADB, readable/writable `/dev/kvm`, and `emulator -accel-check` are all healthy.
+- `GET /v1/runtime/capabilities`: reports all emulator capabilities as true only when the Emulator binary, ADB, AVD Manager, AAPT, Android 36 x86_64 Google APIs system image, readable/writable `/dev/kvm`, and `emulator -accel-check` are all healthy.
 - `POST /v1/runtime/sessions`: accepts `{project_id, build_id}` JSON and requires a valid Identity access token. Runtime then calls the owner-scoped Build Service with that same token, verifies project identity, successful state, artifact size and SHA-256, and downloads the artifact itself. Clients cannot upload arbitrary APKs or forge build IDs.
 - `GET /v1/runtime/sessions/{id}` and `DELETE /v1/runtime/sessions/{id}`: owner-scoped session status and stop.
 - `WS /v1/runtime/sessions/{id}/stream`: binary JPEG frames and JSON `tap`/`swipe` commands. The browser sends the Identity access token in the first WebSocket data message; no bearer token is put in the URL or handshake headers, and the service sends no frames before authentication succeeds.
@@ -34,4 +34,4 @@ Every session gets a distinct AVD, emulator port, APK installation and ADB seria
 
 ## Validation
 
-`tests/test_runtime.py` covers the capability fail-closed contract, authentication, session ownership, normalized touch bounds and rejection without KVM. The repository CI builds the Runtime image, starts it with the host KVM device, and uses a real APK to verify boot, install, Activity launch, JPEG streaming, tap, swipe and teardown.
+`tests/test_runtime.py` covers the capability fail-closed contract, authentication, session ownership, normalized touch bounds and rejection without KVM. The repository CI builds the Android Build API, Runtime and Gateway images, starts the Runtime with the host KVM device, and uses a real Kotlin APK plus a CI-owned Build Service record to verify owner-scoped artifact download, SHA-256 integrity, Emulator boot, install, Activity launch, JPEG streaming through Gateway, tap, swipe and teardown. The Kubernetes manifest is prepared but has not been applied; publish the Runtime image and prepare a KVM-capable node before applying it.
