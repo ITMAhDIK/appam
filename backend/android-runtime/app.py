@@ -665,24 +665,37 @@ async def touch_input(serial: str, message: dict) -> dict:
 
 @app.websocket("/v1/runtime/sessions/{session_id}/stream")
 async def runtime_stream(websocket: WebSocket, session_id: str):
-    protocols = [item.strip() for item in websocket.headers.get("sec-websocket-protocol", "").split(",") if item.strip()]
-    token = next((item for item in protocols if item != "appam.runtime"), "")
+    await websocket.accept()
     try:
-        if "appam.runtime" not in protocols:
-            raise HTTPException(status_code=4401, detail="Runtime WebSocket subprotocol is required.")
+        auth_message = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+        token = auth_message.get("token", "") if isinstance(auth_message, dict) else ""
+        if (
+            not isinstance(auth_message, dict)
+            or auth_message.get("type") != "auth"
+            or not isinstance(token, str)
+            or not token
+            or len(token) > 8192
+        ):
+            raise HTTPException(status_code=4401, detail="Runtime stream authentication message is invalid.")
         user = decode_access_token(token)
         row = owned_session(session_id, user["id"])
+    except asyncio.TimeoutError:
+        await websocket.close(code=4408)
+        return
+    except WebSocketDisconnect:
+        return
     except HTTPException as exc:
         await websocket.close(code=4401 if exc.status_code == 4401 else 4404)
         return
+
     runtime = processes.get(session_id)
     if row["state"] != "running" or not runtime or runtime["process"].returncode is not None:
         await websocket.close(code=4409)
         return
-    await websocket.accept(subprotocol="appam.runtime")
     runtime["stream_clients"] = runtime.get("stream_clients", 0) + 1
     runtime["last_activity"] = time.monotonic()
     serial = runtime["serial"]
+    await websocket.send_json({"type": "auth_ack", "session_id": session_id})
 
     async def stream_frames():
         while True:
