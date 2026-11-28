@@ -122,6 +122,21 @@
     return readPayload(response);
   }
 
+  async function restoreSession() {
+    if (!sessionStorage.getItem(ACCESS_KEY) && !sessionStorage.getItem(REFRESH_KEY)) return null;
+    try {
+      const payload = await request("identity", "v1/auth/me");
+      if (payload && payload.user) {
+        sessionStorage.setItem(USER_KEY, JSON.stringify(payload.user));
+        return payload.user;
+      }
+      return null;
+    } catch (error) {
+      if (error.status === 401) clearSession();
+      throw error;
+    }
+  }
+
   async function logout() {
     const refreshToken = sessionStorage.getItem(REFRESH_KEY);
     try {
