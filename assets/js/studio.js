@@ -33,7 +33,7 @@
   finally{streamController=null;}
  }
  async function connectPreview(){
-  if(!projectId||!token){setPreviewStatus("در انتظار اتصال",false);logs("Preview Engine requires a project_id and an active Appam login session.","log-warn");return;}
+  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){setPreviewStatus("در انتظار اتصال",false);logs("Preview Engine requires a project_id and an active Appam login session.","log-warn");return;}
   try{setPreviewStatus("در حال اتصال",false);const r=await api("/v1/previews",{method:"POST",body:JSON.stringify({project_id:projectId,device:selectedDevice})});previewSession=(await r.json()).session;await loadPreviewDocument();setPreviewStatus("پیش‌نمایش زنده · متصل");logs("Preview session connected · version "+previewSession.project_version_id,"log-success");consumeEvents();}
   catch(e){setPreviewStatus("اتصال ناموفق",false);$("#previewFrame").srcdoc=emptyDocument("اتصال به Preview Engine ناموفق بود: "+e.message);logs("Preview Engine: "+e.message,"log-warn");toast("اتصال پیش‌نمایش ناموفق بود: "+e.message);}
  }
