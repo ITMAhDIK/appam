@@ -3,8 +3,8 @@
  const $=s=>document.querySelector(s),params=new URLSearchParams(location.search);
  const name=params.get("name")||"پروژه جدید",idea=params.get("idea")||"";
  const projectId=params.get("project_id")||params.get("projectId")||"";
- const apiBase=(params.get("apiBase")||localStorage.getItem("appam.apiBase")||"http://localhost:8006").replace(/\/+$/,"");
- const token=localStorage.getItem("appam.accessToken")||localStorage.getItem("appam.access_token")||sessionStorage.getItem("appam.accessToken")||"";
+ const apiBase=((window.APPAM_CONFIG&&window.APPAM_CONFIG.apiBase)||localStorage.getItem("appam.apiBase")||"").replace(/\/+$/,"");
+ const token=(window.AppamAuth&&window.AppamAuth.getAccessToken())||sessionStorage.getItem("appam.accessToken")||"";
  let previewSession=null,streamController=null,selectedDevice="phone";
  $("#projectTitle").textContent=name;$("#treeProjectName").textContent=name.toLowerCase().replace(/\s+/g,"-");$("#chatProjectName").textContent=name;
  $("#previewFrame").srcdoc=emptyDocument("برای اتصال پیش‌نمایش زنده، Studio را با project_id باز کن و توکن ورود را در localStorage با کلید appam.accessToken قرار بده.");
@@ -12,14 +12,14 @@
  const logs=(msg,cls="log-info")=>{const p=document.createElement("p"),t=document.createElement("i"),s=document.createElement("span");t.textContent="["+new Date().toLocaleTimeString("fa-IR")+"] ";s.className=cls;s.textContent=msg;p.append(t,s);$("#terminalContent").append(p);$("#terminalContent").scrollTop=$("#terminalContent").scrollHeight;};
  function emptyDocument(message){return '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;padding:26px 18px;background:#f4f6fb;color:#26354b;font-family:Tahoma,Arial,sans-serif;line-height:2}section{background:white;padding:20px;border-radius:16px;box-shadow:0 8px 28px #152c5212}h2{font-size:18px}p{font-size:13px;color:#6d7890}</style><section><h2>پیش‌نمایش زنده Appam</h2><p>'+escapeHtml(message)+'</p></section></html>';}
  function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
- function authHeaders(){return {"Authorization":"Bearer "+token,"Content-Type":"application/json"};}
- async function api(path,options={}){const r=await fetch(apiBase+path,{...options,headers:{...authHeaders(),...(options.headers||{})}});if(!r.ok){let detail="HTTP "+r.status;try{const p=await r.json();detail=p.detail||detail;}catch{}throw new Error(detail);}return r;}
+ function authHeaders(){return {"Authorization":"Bearer "+(window.AppamAuth.getAccessToken()||token),"Content-Type":"application/json"};}
+ async function api(path,options={}){if(!window.AppamAuth)throw new Error("Auth client is unavailable.");const data=await window.AppamAuth.request("preview",path,options);return {ok:true,status:200,json:async()=>data,text:async()=>typeof data==="string"?data:JSON.stringify(data)};}
  function setPreviewStatus(label,ok=true){$("#previewStatusText").textContent=label;$("#previewStatusDot").style.background=ok?"#52d6a0":"#edc879";}
- async function loadPreviewDocument(){if(!previewSession)return;const r=await api(previewSession.document_url+"?device="+selectedDevice,{method:"GET",headers:{"Accept":"text/html"}});$("#previewFrame").srcdoc=await r.text();$("#previewRevision").textContent="نسخه "+previewSession.revision+" · "+previewSession.project_version_id.slice(0,8);}
+ async function loadPreviewDocument(){if(!previewSession)return;const path=previewSession.document_url+"?device="+selectedDevice;const response=await fetch(apiBase+"/preview"+path,{headers:{"Authorization":"Bearer "+(window.AppamAuth.getAccessToken()||token),"Accept":"text/html"}});if(!response.ok)throw new Error("Preview document HTTP "+response.status);$("#previewFrame").srcdoc=await response.text();$("#previewRevision").textContent="نسخه "+previewSession.revision+" · "+previewSession.project_version_id.slice(0,8);}
  async function consumeEvents(){
   if(!previewSession||streamController)return;streamController=new AbortController();
   try{
-   const r=await fetch(apiBase+previewSession.events_url,{headers:{"Authorization":"Bearer "+token,"Accept":"text/event-stream"},signal:streamController.signal});
+   const r=await fetch(apiBase+"/preview"+previewSession.events_url,{headers:{"Authorization":"Bearer "+(window.AppamAuth.getAccessToken()||token),"Accept":"text/event-stream"},signal:streamController.signal});
    if(!r.ok||!r.body)throw new Error("جریان رویداد پیش‌نمایش در دسترس نیست.");
    const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="";
    while(true){const part=await reader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});let split;
