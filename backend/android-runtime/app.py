@@ -269,11 +269,18 @@ async def stop_process(session_id: str) -> None:
     if runtime:
         process = runtime["process"]
         if process.returncode is None:
-            process.terminate()
+            import signal
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
             try:
                 await asyncio.wait_for(process.wait(), timeout=10)
             except asyncio.TimeoutError:
-                process.kill()
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 await process.wait()
         runtime.get("log_handle") and runtime["log_handle"].close()
     with db() as conn:
@@ -299,12 +306,12 @@ async def start_session(session_id: str) -> sqlite3.Row:
     command = [
         str(EMULATOR_BIN), "-avd", avd_name, "-port", str(row["emulator_port"]),
         "-datadir", str(avd_data), "-no-window", "-no-audio", "-no-boot-anim",
-        "-gpu", "swiftshader_indirect", "-accel", "on", "-no-snapshot", "-wipe-data",
-        "-no-metrics",
+        "-gpu", "swiftshader_indirect", "-accel", "on", "-memory", "1536", "-cores", "2",
+        "-no-snapshot", "-wipe-data", "-no-metrics",
     ]
     process = await asyncio.create_subprocess_exec(
         *command, stdout=log_handle, stderr=asyncio.subprocess.STDOUT,
-        env={**os.environ, "ANDROID_AVD_HOME": str(AVD_HOME)},
+        env={**os.environ, "ANDROID_AVD_HOME": str(AVD_HOME)}, start_new_session=True,
     )
     processes[session_id] = {"process": process, "serial": serial, "log_handle": log_handle}
     try:
