@@ -14,11 +14,8 @@
   const headers={...(options.headers||{})};
   if(token)headers.Authorization="Bearer "+token;
   if(options.body)headers["Content-Type"]="application/json";
-  const response=await fetch(billingBase+path,{...options,headers});
-  let data={};
-  try{data=await response.json();}catch{}
-  if(!response.ok)throw new Error(data.detail||("خطای سرویس: "+response.status));
-  return data;
+  if(!window.AppamAuth)throw new Error("Auth client is unavailable.");
+  return window.AppamAuth.request("billing",path,options);
  }
  function date(ts){return ts?new Date(Number(ts)*1000).toLocaleDateString("fa-IR"):"—";}
  function showApp(){ $("#authGate").hidden=true;$("#billingApp").hidden=false; }
@@ -101,7 +98,7 @@
   }catch(error){notice(error.message,true);toast(error.message);}
  });
  $("#refreshBilling").addEventListener("click",async()=>{try{await refresh();toast("اطلاعات حساب به‌روز شد.");}catch(error){notice(error.message,true);}});
- if(!token){showAuth();}else{showApp();refresh().catch(error=>notice(error.message,true));}
+ if(!token&&!window.AppamAuth?.getRefreshToken()){showAuth();}else{showApp();refresh().catch(error=>notice(error.message,true));}
  if(params.get("payment")==="success"){notice("بازگشت از درگاه انجام شد؛ وضعیت پرداخت و کیف پول را تازه‌سازی کن.");}
  if(params.get("payment")==="failed"){notice("پرداخت تکمیل نشد. وضعیت سفارش را بررسی کن.",true);}
 })();
