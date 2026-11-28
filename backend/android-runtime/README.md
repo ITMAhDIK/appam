@@ -30,7 +30,7 @@ The Deployment intentionally uses one replica and a ReadWriteOnce data claim bec
 - `GET /v1/runtime/sessions/{id}` and `DELETE /v1/runtime/sessions/{id}`: owner-scoped session status and stop.
 - `WS /v1/runtime/sessions/{id}/stream`: binary JPEG frames and JSON `tap`/`swipe` commands. The browser sends the short-lived-in-memory Identity access token as a WebSocket subprotocol (not in the URL).
 
-Every session gets a distinct AVD, emulator port, APK installation and ADB serial. APK size, active sessions, per-user sessions, boot time and touch coordinates are bounded. On service restart, in-memory Emulator processes are not considered recoverable; persisted active sessions are marked `interrupted`.
+Every session gets a distinct AVD, emulator port, APK installation and ADB serial. APK size, active sessions, per-user sessions, boot time and touch coordinates are bounded. After a stream disconnect, the Emulator is retained for a 5-minute reconnect grace period and then automatically stopped. On service restart, in-memory Emulator processes are not considered recoverable; persisted active sessions are marked `interrupted`.
 
 ## Validation
 
