@@ -147,3 +147,26 @@ def test_persian_mobile_normalization(client):
     kind, normalized=identity.normalize_contact("۰۹۱۲۱۲۳۴۵۶۷")
     assert kind=="phone"
     assert normalized=="09121234567"
+
+def test_login_failure_throttle_persists(client):
+    c, identity = client
+    signup_and_verify(c, "locked@example.com")
+    for _ in range(identity.MAX_LOGIN_FAILURES):
+        response = c.post("/v1/auth/login", json={
+            "phone_or_email":"locked@example.com", "password":"wrong-password"
+        })
+        assert response.status_code == 401
+    limited = c.post("/v1/auth/login", json={
+        "phone_or_email":"locked@example.com", "password":"StrongPass123"
+    })
+    assert limited.status_code == 429
+
+
+def test_refresh_token_is_opaque_and_not_stored_in_plaintext(client):
+    c, identity = client
+    session = signup_and_verify(c)
+    raw = session["refresh_token"]
+    with identity.db() as conn:
+        row = conn.execute("SELECT token_hash FROM refresh_tokens").fetchone()
+    assert row["token_hash"] != raw
+    assert len(row["token_hash"]) == 64
