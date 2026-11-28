@@ -11,7 +11,6 @@ read = lambda p: (ROOT / p).read_text(encoding="utf-8")
 manifest_docs = [x for x in yaml.safe_load_all(read("backend/android-runtime/kubernetes/deployment.yaml")) if x]
 manifest = {x["kind"]: x for x in manifest_docs}
 ns = manifest["Namespace"]["metadata"]
-assert ns["metadata"] if False else True
 labels = ns.get("labels", {})
 assert labels.get("pod-security.kubernetes.io/enforce") == "privileged"
 assert labels.get("pod-security.kubernetes.io/audit") == "baseline"
