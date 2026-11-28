@@ -19,6 +19,7 @@
   if(!plans.length){const p=document.createElement("p");p.className="loading-text";p.textContent="پلن فعالی ثبت نشده است.";target.append(p);return;}
   for(const plan of plans){
    const card=document.createElement("article");card.className="plan-option";
+   if(params.get("plan")===plan.id){card.classList.add("selected");card.setAttribute("aria-current","true");}
    const meta=document.createElement("div");meta.className="plan-meta";
    const title=document.createElement("b");title.textContent=plan.name;
    const duration=document.createElement("small");duration.textContent=format(plan.duration_days)+" روز دسترسی";
