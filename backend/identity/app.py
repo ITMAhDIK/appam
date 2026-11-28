@@ -44,6 +44,8 @@ if APP_ENV == "production":
         raise RuntimeError("IDENTITY_JWT_SECRET must contain at least 32 characters in production.")
     if not IDENTITY_DATABASE_URL.startswith(("postgres://", "postgresql://")):
         raise RuntimeError("Production Identity requires IDENTITY_DATABASE_URL pointing to PostgreSQL.")
+    if "appam-local-dev-only" in IDENTITY_DATABASE_URL:
+        raise RuntimeError("Replace the development PostgreSQL password before production deployment.")
     if len(OTP_PEPPER) < 32 or OTP_PEPPER == JWT_SECRET:
         raise RuntimeError("Production requires an independent IDENTITY_OTP_PEPPER of at least 32 characters.")
 if not JWT_SECRET:
