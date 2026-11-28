@@ -31,12 +31,12 @@ MAX_FILE_BYTES = int(os.getenv("PROJECTS_MAX_FILE_BYTES", str(1024 * 1024)))
 MAX_SNAPSHOT_BYTES = int(os.getenv("PROJECTS_MAX_SNAPSHOT_BYTES", str(10 * 1024 * 1024)))
 MAX_FILES_PER_PROJECT = int(os.getenv("PROJECTS_MAX_FILES", "500"))
 ADMIN_INTERNAL_TOKEN = os.getenv("ADMIN_INTERNAL_TOKEN", "")
-if APP_ENV == "production" and (len(ADMIN_INTERNAL_TOKEN) < 32 or ADMIN_INTERNAL_TOKEN.startswith("local-")):
+if APP_ENV == "production" and (len(ADMIN_INTERNAL_TOKEN) < 32 or any(marker in ADMIN_INTERNAL_TOKEN.lower() for marker in ("local-", "replace-with", "change-this", "example-secret"))):
     raise RuntimeError("ADMIN_INTERNAL_TOKEN must contain at least 32 characters in production.")
 if not ADMIN_INTERNAL_TOKEN:
     ADMIN_INTERNAL_TOKEN = "local-admin-internal-token-change-before-production"
 
-if APP_ENV == "production" and len(JWT_SECRET) < 32:
+if APP_ENV == "production" and (len(JWT_SECRET) < 32 or any(marker in JWT_SECRET.lower() for marker in ("replace-with", "change-this", "local-development", "example-secret"))):
     raise RuntimeError("IDENTITY_JWT_SECRET must contain at least 32 characters in production.")
 if not JWT_SECRET:
     JWT_SECRET = "local-development-only-change-this-secret-before-deploying"
