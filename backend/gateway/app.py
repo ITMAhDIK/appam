@@ -48,6 +48,22 @@ def route_allowed(service:str,path:str,method:str)->bool:
   if re.fullmatch(r"v1/projects/[A-Za-z0-9_-]{1,80}/(files|versions)",path):
    return method in ("GET","POST")
   return False
+ if service=="orchestrator":
+  if path=="health": return method=="GET"
+  if path=="v1/plans": return method in ("GET","POST")
+  match=re.fullmatch(r"v1/plans/([A-Za-z0-9_-]{1,80})(?:/(approve|changes))?",path)
+  if match:
+   action=match.group(2)
+   return (method=="GET" and action is None) or (method=="POST" and action in ("approve","changes"))
+  return False
+ if service=="build":
+  if path=="health": return method=="GET"
+  if path in ("v1/builds",): return method in ("GET","POST")
+  match=re.fullmatch(r"v1/builds/([A-Za-z0-9_-]{1,80})(?:/(logs|artifact))?",path)
+  if match:
+   action=match.group(2)
+   return (method=="GET" and (action is None or action in ("logs","artifact"))) or (method=="DELETE" and action is None)
+  return False
  if service=="preview":
   return method in ("GET","POST","DELETE") and (path=="health" or parts[:2]==["v1","previews"])
  if service=="admin":
@@ -111,7 +127,7 @@ async def proxy(service:str,path:str,request:Request):
   raise HTTPException(503,f"{service.title()} service is unavailable.") from exc
  headers={}
  for name in ("content-type","cache-control","etag","content-security-policy",
-              "x-content-type-options","referrer-policy","retry-after","location"):
+              "x-content-type-options","referrer-policy","retry-after","location","content-disposition","content-length"):
   value=upstream.headers.get(name)
   if value: headers[name]=value
  async def cleanup():
