@@ -472,6 +472,7 @@ def test_identity_signup_login_authenticates_projects_and_persistent_studio(clie
     monkeypatch.setenv("IDENTITY_DATABASE_URL", "")
     monkeypatch.setenv("IDENTITY_JWT_SECRET", orchestrator.JWT_SECRET)
 
+    assert orchestrator.JWT_SECRET == projects_app.JWT_SECRET == os.environ["IDENTITY_JWT_SECRET"]
     identity_spec = importlib.util.spec_from_file_location(
         "identity_app_studio_e2e", identity_root / "app.py"
     )
@@ -556,7 +557,7 @@ def test_identity_signup_login_authenticates_projects_and_persistent_studio(clie
         assert chatted.json()["applied"] is False
         assert pc.get(f"/v1/projects/{project_id}/files", headers=headers).json()["total"] == len(seed)
 
-        def fake_edit_pipeline(**kwargs):
+        async def fake_edit_pipeline(**kwargs):
             assert kwargs["phase"] == "execution"
             assert kwargs["selected_agents"] == ["developer", "qa"]
             studio_context = kwargs["prior_outputs"]["studio_context"]
