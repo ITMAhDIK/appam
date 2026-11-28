@@ -31,8 +31,8 @@ RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" /tmp/android-tools \
     && mv /tmp/android-tools/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest" \
     && yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${ANDROID_HOME}" --licenses >/dev/null \
     && "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${ANDROID_HOME}" \
-       "platform-tools" "platforms;android-35" "build-tools;36.0.0" \
-       "emulator" "system-images;android-35;google_apis;x86_64" \
+       "platform-tools" "platforms;android-36" "build-tools;36.0.0" \
+       "emulator" "system-images;android-36;google_apis;x86_64" \
     && rm -rf /tmp/android-tools /tmp/android-tools.zip \
     && chmod -R a+rX "${ANDROID_HOME}"
 
