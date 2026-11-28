@@ -34,7 +34,7 @@ def test_password_reset_changes_password_and_revokes_refresh(recovery_client,mon
     assert response.status_code==202
     data=response.json()
     reset=recovery_client.post("/v1/auth/password-reset/confirm",json={
-        "challenge_id":data["development_challenge_id"],
+        "challenge_id":data["challenge_id"],
         "code":data["development_verification_code"],
         "new_password":"Replacement456"})
     assert reset.status_code==200
@@ -58,7 +58,7 @@ def test_password_reset_wrong_code_is_rejected(recovery_client,monkeypatch):
     data=recovery_client.post("/v1/auth/password-reset/request",json={
         "phone_or_email":"recovery@example.com"}).json()
     response=recovery_client.post("/v1/auth/password-reset/confirm",json={
-        "challenge_id":data["development_challenge_id"],"code":"123456",
+        "challenge_id":data["challenge_id"],"code":"123456",
         "new_password":"Replacement456"})
     assert response.status_code==400
 
