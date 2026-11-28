@@ -72,3 +72,30 @@ def test_admin_write_routes_are_allowlisted_but_internal_api_is_not():
     assert gateway.route_allowed("admin", "v1/pricing/pro-monthly", "PUT") is True
     assert gateway.route_allowed("admin", "internal/models/product", "GET") is False
     assert gateway.route_allowed("admin", "v1/models/product/unknown", "DELETE") is False
+
+
+def test_identity_auth_routes_are_allowlisted_and_forwarded(monkeypatch):
+    monkeypatch.setattr(gateway.httpx, "AsyncClient", FakeAsyncClient)
+    FakeAsyncClient.requests = []
+    client = TestClient(gateway.app)
+    response = client.post(
+        "/api/identity/v1/auth/signup",
+        headers={"Content-Type": "application/json"},
+        json={"phone_or_email": "person@example.com", "password": "StrongPass123"},
+    )
+    assert response.status_code == 200
+    request = FakeAsyncClient.requests[-1]
+    assert request.url.endswith("/v1/auth/signup")
+    assert request.method == "POST"
+    assert gateway.route_allowed("identity", "v1/auth/verify", "POST") is True
+    assert gateway.route_allowed("identity", "v1/auth/me", "GET") is True
+    assert gateway.route_allowed("identity", "v1/users", "GET") is False
+    assert gateway.route_allowed("identity", "v1/auth/login", "GET") is False
+
+
+def test_project_create_route_is_allowlisted_but_internal_paths_are_not():
+    assert gateway.route_allowed("projects", "v1/projects", "POST") is True
+    assert gateway.route_allowed("projects", "v1/projects", "GET") is True
+    assert gateway.route_allowed("projects", "v1/projects/project-123", "GET") is True
+    assert gateway.route_allowed("projects", "internal/admin/projects", "GET") is False
+    assert gateway.route_allowed("projects", "v1/projects/../users", "GET") is False
