@@ -9,3 +9,8 @@
 #previewStatusText{font-weight:600}
 #previewStatusDot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#edc879;margin-left:4px}
 .preview-footer b{font-weight:600}
+
+.conversation-label{font-size:8px;color:#8090a7;margin-top:5px}
+#conversationSelect{width:100%;min-width:0;border:1px solid #30425f;border-radius:6px;background:#111e31;color:#dce7f8;padding:7px 8px;font:inherit;font-size:9px;outline:none}
+#conversationSelect:focus{border-color:#6c8ed1}
+#conversationSelect option{background:#111e31;color:#dce7f8}
