@@ -1,4 +1,4 @@
-"""Appam API Gateway with allowlisted Billing and Preview service proxies."""
+"""Appam API Gateway with explicit allowlists for all public service APIs."""
 import os
 import re
 import httpx
