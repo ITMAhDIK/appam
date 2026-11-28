@@ -334,7 +334,10 @@
       readPendingChallenge();
       if (pendingChallenge && pendingChallenge.purpose === "signup") setAuthView("verify");
       else if (pendingChallenge && pendingChallenge.purpose === "reset") setAuthView("reset-confirm");
-      else setAuthView("credentials");
+      else {
+        authMode = "login";
+        setAuthView("credentials");
+      }
       open("authModal");
     }
   });
@@ -352,6 +355,7 @@
 
   const start = () => {
     if (!AppamAuth.hasSession()) {
+      authMode = "login";
       setAuthView("credentials");
       open("authModal");
       authMessage("برای ساخت و ذخیره پروژه ابتدا وارد حساب شو.");
@@ -371,6 +375,7 @@
       return;
     }
     if (!AppamAuth.hasSession()) {
+      authMode = "login";
       setAuthView("credentials");
       open("authModal");
       authMessage("برای خرید اشتراک ابتدا وارد حساب شو.");
@@ -408,6 +413,7 @@
   $("#approvePlan").addEventListener("click", async () => {
     if (!AppamAuth.hasSession()) {
       close($("#planModal"));
+      authMode = "login";
       setAuthView("credentials");
       open("authModal");
       authMessage("برای ذخیره پروژه ابتدا وارد حساب شو.");
