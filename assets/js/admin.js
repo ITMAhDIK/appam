@@ -18,7 +18,7 @@
     window.setTimeout(()=>el.classList.add("hidden"),5000);
   }
   async function api(path, options={}) {
-    const headers=Object.assign({"Authorization":"Bearer "+accessToken},options.headers||{});
+    const headers=Object.assign({},options.headers||{});
     if(options.body) headers["Content-Type"]="application/json";
     if(!window.AppamAuth)throw new Error("Auth client is unavailable.");
     return window.AppamAuth.request("admin",path,Object.assign({},options,{headers}));
