@@ -2,9 +2,9 @@
   "use strict";
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
-  const API = (localStorage.getItem("appam.gatewayBase") || "http://localhost:8080/api").replace(/\/+$/, "");
+  const API = ((window.APPAM_CONFIG&&window.APPAM_CONFIG.apiBase)||localStorage.getItem("appam.apiBase")||"").replace(/\/+$/, "");
   let accessToken = sessionStorage.getItem("appam.adminAccessToken") ||
-    localStorage.getItem("appam.accessToken") || localStorage.getItem("appam.access_token") || "";
+    (window.AppamAuth&&window.AppamAuth.getAccessToken()) || sessionStorage.getItem("appam.accessToken") || "";
   let currentTab = "overview";
   const esc = value => String(value == null ? "" : value).replace(/[&<>"']/g, c =>
     ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -20,11 +20,8 @@
   async function api(path, options={}) {
     const headers=Object.assign({"Authorization":"Bearer "+accessToken},options.headers||{});
     if(options.body) headers["Content-Type"]="application/json";
-    const response=await fetch(API+"/admin"+path,Object.assign({},options,{headers}));
-    const raw=await response.text();
-    let data={}; try { data=raw?JSON.parse(raw):{}; } catch (_) { data={detail:raw}; }
-    if(!response.ok) throw new Error(data.detail||("خطای سرویس: "+response.status));
-    return data;
+    if(!window.AppamAuth)throw new Error("Auth client is unavailable.");
+    return window.AppamAuth.request("admin",path,Object.assign({},options,{headers}));
   }
   function stat(label,value) {
     return '<div class="stat-card"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>';
@@ -133,7 +130,7 @@
     if(!accessToken){message("توکن دسترسی را وارد کن.",true);return;}
     try {
       await api("/v1/overview");
-      sessionStorage.setItem("appam.adminAccessToken",accessToken);
+      sessionStorage.setItem("appam.adminAccessToken",accessToken);\n      sessionStorage.setItem("appam.accessToken",accessToken);
       $("#authGate").classList.add("hidden");$("#adminApp").classList.remove("hidden");
       message("دسترسی مدیر تأیید شد.");showTab("overview");
     } catch(error) { accessToken="";message(error.message,true); }
