@@ -143,10 +143,9 @@ async def proxy(service:str,path:str,request:Request):
  if not route_allowed(service,path,request.method):
   raise HTTPException(404,"Service route is not allowlisted.")
  body=await request.body()
- body_limit=100*1024*1024 if service=="runtime" and path=="v1/runtime/sessions" and request.method=="POST" else 1024*1024
- if len(body)>body_limit: raise HTTPException(413,"Gateway request body exceeds the configured service upload limit.")
+ if len(body)>1024*1024: raise HTTPException(413,"Gateway request body exceeds 1 MiB.")
  forwarded={}
- for name in ("authorization","content-type","accept","if-none-match","last-event-id","x-appam-project-id","x-appam-build-id"):
+ for name in ("authorization","content-type","accept","if-none-match","last-event-id"):
   value=request.headers.get(name)
   if value: forwarded[name]=value
  client=httpx.AsyncClient(timeout=None)
