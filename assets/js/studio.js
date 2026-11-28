@@ -7,6 +7,7 @@
  const apiBase=((window.APPAM_CONFIG&&window.APPAM_CONFIG.apiBase)||localStorage.getItem("appam.apiBase")||"").replace(/\/+$/,"");
  const token=(window.AppamAuth&&window.AppamAuth.getAccessToken())||sessionStorage.getItem("appam.accessToken")||"";
  let previewSession=null,streamController=null,selectedDevice="phone";
+ let chatSubmitting=false;
  $("#projectTitle").textContent=name;$("#treeProjectName").textContent=name.toLowerCase().replace(/\s+/g,"-");$("#chatProjectName").textContent=name;
  $("#previewFrame").srcdoc=emptyDocument("برای اتصال پیش‌نمایش زنده، Studio را با project_id باز کن و ابتدا با حساب خودت وارد شو تا نشست امن مرورگر به‌صورت خودکار استفاده شود.");
  const toast=m=>{const el=$("#studioToast");el.textContent=m;el.classList.add("show");clearTimeout(window.__st);window.__st=setTimeout(()=>el.classList.remove("show"),3200);};
@@ -111,10 +112,106 @@
   catch(e){setPreviewStatus("اتصال ناموفق",false);$("#previewFrame").srcdoc=emptyDocument("اتصال به Preview Engine ناموفق بود: "+e.message);logs("Preview Engine: "+e.message,"log-warn");toast("اتصال پیش‌نمایش ناموفق بود: "+e.message);}
  }
  if(idea){const p=document.createElement("p"),box=document.createElement("div"),avatar=document.createElement("span"),inner=document.createElement("div"),small=document.createElement("small");p.textContent="شرح اولیه: "+idea;box.className="message assistant";avatar.className="message-avatar";avatar.textContent="✦";small.textContent="خلاصه درخواست";inner.append(small,p);box.append(avatar,inner);$("#chatMessages").append(box);}
- $("#chatForm").addEventListener("submit",async e=>{e.preventDefault();const value=$("#chatInput").value.trim();if(!value)return;appendMessage("تو",value,"user");$("#chatInput").value="";if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){appendMessage("دستیار Appam","برای ویرایش واقعی پروژه با AI، وارد حساب شو و Studio را با شناسه پروژه باز کن.","assistant");return;}const submit=$("#chatForm button[type='submit']");submit.disabled=true;submit.textContent="…";logs("Studio AI request submitted to Orchestrator.","log-info");try{const result=await serviceApi("orchestrator","v1/projects/"+encodeURIComponent(projectId)+"/chat",{method:"POST",body:JSON.stringify({message:value})});appendMessage("دستیار Appam","تغییرات با مدل "+(result.provider_model||"مدل مدیریت‌شده")+" تولید، توسط QA تأیید و در Workspace ذخیره شد. تعداد فایل‌های همگام‌شده: "+result.files,"assistant");logs("AI edit saved · "+result.files+" files · "+(result.provider_model||"managed model"),"log-success");if(previewSession){const refreshed=await api("/v1/previews/"+previewSession.id+"/refresh",{method:"POST"});previewSession=refreshed.session||refreshed;await loadPreviewDocument();setPreviewStatus("پیش‌نمایش زنده · به‌روز");}}catch(error){appendMessage("دستیار Appam","ویرایش انجام نشد و تغییرات ناقص ذخیره نشدند: "+error.message,"assistant");logs("Studio AI request failed: "+error.message,"log-warn");toast("ویرایش AI ناموفق بود: "+error.message);}finally{submit.disabled=false;submit.textContent="↑";}});
+ async function loadWorkspaceFiles(){
+  const tree=$(".file-tree");
+  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){
+   tree.textContent="برای مشاهده فایل‌های Workspace وارد حساب شو و پروژه را باز کن.";
+   return;
+  }
+  const result=await serviceApi("projects","v1/projects/"+encodeURIComponent(projectId)+"/files");
+  const files=Array.isArray(result&&result.items)?result.items:[];
+  tree.replaceChildren();
+  if(!files.length){
+   const empty=document.createElement("p");
+   empty.className="file-tree-empty";
+   empty.textContent="هنوز فایلی در Workspace ثبت نشده است.";
+   tree.append(empty);
+   $("#selectedFile").textContent="هیچ فایلی انتخاب نشده";
+   return;
+  }
+  for(const file of files){
+   const button=document.createElement("button");
+   button.type="button";
+   button.className="tree-row file";
+   button.dataset.file=file.path;
+   button.title=file.path;
+   button.textContent="◇　"+file.path;
+   tree.append(button);
+  }
+  const first=tree.querySelector("[data-file]");
+  if(first){first.classList.add("active");$("#selectedFile").textContent=first.dataset.file;}
+ }
+ $(".file-tree").addEventListener("click",event=>{
+  const button=event.target.closest("[data-file]");
+  if(!button)return;
+  document.querySelectorAll(".file-tree [data-file]").forEach(item=>item.classList.toggle("active",item===button));
+  $("#selectedFile").textContent=button.dataset.file;
+ });
+ $("#chatForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const value=$("#chatInput").value.trim();
+  if(!value||chatSubmitting)return;
+  appendMessage("تو",value,"user");
+  $("#chatInput").value="";
+  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){
+   appendMessage("دستیار Appam","برای ویرایش واقعی پروژه، وارد حساب شو و Studio را با شناسه پروژه باز کن.","assistant");
+   $("#chatInput").value=value;
+   return;
+  }
+  const submit=$("#chatForm button[type='submit']");
+  chatSubmitting=true;submit.disabled=true;submit.textContent="…";
+  logs("Studio AI request submitted to Orchestrator.","log-info");
+  try{
+   const result=await serviceApi("orchestrator","v1/projects/"+encodeURIComponent(projectId)+"/chat",{
+    method:"POST",body:JSON.stringify({message:value})
+   });
+   if(!result||result.applied!==true||!result.version||!result.version.id){
+    throw new Error("Orchestrator did not confirm a saved Workspace version.");
+   }
+   selectedVersionId=result.version.id;
+   appendMessage("دستیار Appam","تغییرات توسط Developer تولید و QA تأیید شدند و در Workspace ذخیره شدند. تعداد فایل‌های همگام‌شده: "+result.files,"assistant");
+   logs("AI edit saved · "+result.files+" files · "+(result.provider_model||"managed model"),"log-success");
+   try{
+    await loadWorkspaceFiles();
+   }catch(filesError){
+    logs("Workspace file list refresh failed after successful save: "+filesError.message,"log-warn");
+   }
+   if(previewSession){
+    try{
+     const refreshed=await api("/v1/previews/"+encodeURIComponent(previewSession.id)+"/refresh",{method:"POST"});
+     previewSession=refreshed.session||refreshed;
+     await loadPreviewDocument();
+     setPreviewStatus("پیش‌نمایش زنده · به‌روز");
+     logs("Preview synchronized to saved AI version.","log-success");
+    }catch(refreshError){
+     setPreviewStatus("تغییرات ذخیره شد؛ Preview نیازمند تازه‌سازی",false);
+     logs("Workspace saved, but Preview refresh failed: "+refreshError.message,"log-warn");
+     appendMessage("دستیار Appam","تغییرات با موفقیت در Workspace ذخیره شدند، اما پیش‌نمایش هنوز به‌روز نشده است. از دکمه تازه‌سازی Preview دوباره تلاش کن.","assistant");
+    }
+   }else{
+    await connectPreview();
+   }
+  }catch(error){
+   $("#chatInput").value=$("#chatInput").value||value;
+   const conflict=error&&((error.status===409)||(error.statusCode===409)||/409|workspace changed/i.test(error.message||""));
+   const message=conflict
+    ?"هنگام پردازش AI نسخه جدیدتری از پروژه ثبت شد؛ هیچ فایل قدیمی روی آن نوشته نشد. آخرین نسخه را بارگذاری کن و دوباره تلاش کن."
+    :"ویرایش انجام نشد؛ Workspace بدون تغییر باقی ماند: "+error.message;
+   appendMessage("دستیار Appam",message,"assistant");
+   logs("Studio AI request failed: "+error.message,"log-warn");
+   toast(conflict?"نسخه پروژه تغییر کرده است؛ دوباره تلاش کن.":"ویرایش AI ناموفق بود: "+error.message);
+  }finally{
+   chatSubmitting=false;submit.disabled=false;submit.textContent="↑";
+  }
+ });
+
  function appendMessage(who,text,kind){const wrap=document.createElement("div"),inner=document.createElement("div"),small=document.createElement("small"),p=document.createElement("p");wrap.className="message "+kind;small.textContent=who;p.textContent=text;inner.append(small,p);if(kind==="assistant"){const a=document.createElement("span");a.className="message-avatar";a.textContent="✦";wrap.append(a);}wrap.append(inner);$("#chatMessages").append(wrap);$("#chatMessages").scrollTop=$("#chatMessages").scrollHeight;}
  document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{$("#chatInput").value=b.dataset.prompt;$("#chatInput").focus();}));
  document.querySelectorAll("[data-file]").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("[data-file]").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#selectedFile").textContent=b.dataset.file;toast("فایل "+b.dataset.file+" انتخاب شد.");}));
+ loadWorkspaceFiles().catch(error=>{
+  logs("Workspace file list could not be loaded: "+error.message,"log-warn");
+  $(".file-tree").textContent="بارگذاری فایل‌های Workspace ناموفق بود؛ اتصال سرویس Projects را بررسی کن.";
+ });
  $("#buildBtn").addEventListener("click",()=>startAndroidBuild());
  $("#saveBtn").addEventListener("click",async()=>{
   if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){toast("برای ثبت نسخه باید وارد حساب شوی.");return;}
