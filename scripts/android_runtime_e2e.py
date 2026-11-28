@@ -16,14 +16,12 @@ import websockets
 
 async def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--apk", required=True)
+    parser.add_argument("--build-id", required=True)
+    parser.add_argument("--project-id", required=True)
     parser.add_argument("--base-url", default="http://127.0.0.1:8008")
     parser.add_argument("--screenshot", required=True)
     args = parser.parse_args()
 
-    apk = Path(args.apk)
-    if not apk.is_file() or apk.stat().st_size < 4:
-        raise SystemExit("A non-empty APK file is required.")
     secret = os.environ["IDENTITY_JWT_SECRET"]
     token = jwt.encode(
         {"sub": "ci-runtime-owner", "iss": "appam-identity", "iat": int(time.time()),
@@ -32,9 +30,6 @@ async def main() -> None:
     )
     headers = {
         "Authorization": f"Bearer {token}",
-        "Content-Type": "application/vnd.android.package-archive",
-        "X-Appam-Project-Id": "ci-runtime-project",
-        "X-Appam-Build-Id": "ci-runtime-build",
     }
     timeout = httpx.Timeout(30.0, connect=10.0)
     async with httpx.AsyncClient(base_url=args.base_url, timeout=timeout) as client:
@@ -44,7 +39,8 @@ async def main() -> None:
         if missing:
             raise RuntimeError(f"Runtime capabilities are not active: {missing}; {capabilities}")
         response = await client.post(
-            "/v1/runtime/sessions", headers=headers, content=apk.read_bytes()
+            "/v1/runtime/sessions", headers=headers,
+            json={"project_id": args.project_id, "build_id": args.build_id},
         )
         response.raise_for_status()
         session = response.json()["session"]
