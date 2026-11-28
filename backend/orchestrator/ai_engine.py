@@ -138,18 +138,30 @@ def _validate_files(value: Any) -> list[dict[str, str]]:
 
 
 async def run_agent_pipeline(*, project_name: str, idea: str, selected_agents: list[str],
-                             feedback: str = "", model_hint: str = "appam-managed") -> dict[str, Any]:
+                             feedback: str = "", model_hint: str = "appam-managed",
+                             phase: str = "full", prior_outputs: dict[str, Any] | None = None) -> dict[str, Any]:
     unknown = sorted(set(selected_agents) - set(AGENT_ORDER))
     if unknown:
         raise AgentOutputError(f"Unknown agent roles: {', '.join(unknown)}")
-    if "developer" not in selected_agents:
-        raise AgentOutputError("The Developer Agent is required to generate project files.")
-    selected = [name for name in AGENT_ORDER if name in selected_agents]
+    if phase not in ("planning", "execution", "full"):
+        raise AgentOutputError("Unknown agent pipeline phase.")
+    if phase == "planning":
+        selected = [name for name in ("product", "architect", "uiux") if name in selected_agents]
+        if "product" not in selected:
+            raise AgentOutputError("The Product Agent is required to prepare a proposal.")
+    elif phase == "execution":
+        selected = [name for name in ("developer", "qa", "debugger", "release") if name in selected_agents]
+        if "developer" not in selected:
+            raise AgentOutputError("The Developer Agent is required to generate project files.")
+    else:
+        if "developer" not in selected_agents:
+            raise AgentOutputError("The Developer Agent is required to generate project files.")
+        selected = [name for name in AGENT_ORDER if name in selected_agents]
     context = {
         "project_name": project_name,
         "user_idea": idea,
         "requested_changes": feedback or "None",
-        "agent_outputs": {},
+        "agent_outputs": dict(prior_outputs or {}),
     }
     outputs: dict[str, Any] = {}
     provider_models: dict[str, str] = {}
@@ -188,5 +200,5 @@ async def run_agent_pipeline(*, project_name: str, idea: str, selected_agents: l
     )
     outputs["_models"] = provider_models
     return {"files": files, "agent_results": outputs, "provider_model": model_summary,
-            "provider_models": provider_models,
+            "provider_models": provider_models, "phase": phase,
             "execution_engine": "managed-openai-compatible", "external_ai_provider_configured": True}
