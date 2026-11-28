@@ -20,7 +20,7 @@
 cd backend
 docker compose up --build identity
 ```
-SQLite is persisted in the `identity_data` Docker volume. For direct development:
+The Docker Compose stack provisions a dedicated PostgreSQL 16 database in the persistent `identity_db_data` volume. Identity uses PostgreSQL whenever `IDENTITY_DATABASE_URL` is configured. SQLite is retained only as a local/unit-test adapter. For direct development:
 ```bash
 cd backend/identity
 python -m pip install -r requirements.txt
@@ -31,11 +31,11 @@ pytest -q
 ## Security controls
 - Argon2id password hashing.
 - Signed short-lived JWT access tokens with issuer, expiry, token type and JTI; authenticated requests also check current account active status and roles in the database.
-- Opaque 384-bit refresh tokens stored only as SHA-256 digests; refresh consumption is serialized in SQLite to prevent concurrent reuse.
-- OTP digests use server-side HMAC pepper, expiry, one-time consumption and five-attempt limit; verification consumption is serialized.
+- Opaque 384-bit refresh tokens stored only as SHA-256 digests; refresh consumption is serialized with PostgreSQL row locks (or an immediate SQLite transaction) to prevent concurrent reuse.
+- OTP digests use server-side HMAC pepper, expiry, one-time consumption and five-attempt limit; verification consumption is serialized with database locks.
 - Kavenegar SMS and SMTP email delivery adapters use server-side environment secrets; production fails closed if the selected delivery channel is not configured.
 - Password reset uses an enumeration-safe request response, resend cooldown, five-attempt limit, HMAC-protected challenge, one-time consumption and refresh-session revocation.
-- SQLite uses WAL mode, FULL synchronous durability and busy timeout for the single-node deployment profile.
+- PostgreSQL 16 stores accounts, roles, OTP challenges, password resets, login attempts and refresh sessions in deployment. SQLite uses WAL/FULL durability only in local/unit-test mode.
 - Login failure throttling per normalized contact.
 - Default user role; administrator-only role and account status management.
 - Self-deactivation and self-removal of admin role are blocked; unknown roles/users are rejected.
@@ -52,11 +52,11 @@ The script requires console access and deliberately does not expose a public fir
 
 The core local Identity API is implemented and covered by unit/API tests. It is **not yet production-complete**:
 - Configure `KAVENEGAR_API_KEY` (and optionally `KAVENEGAR_OTP_TEMPLATE`) for SMS, or `SMTP_HOST`, `SMTP_FROM`, and optional SMTP credentials for email. The adapter and failure paths are tested, but a live delivery has not been validated until real deployment credentials are supplied.
-- A dedicated signup OTP resend endpoint and production Redis-backed distributed throttling remain outstanding.
+- Redis-backed distributed throttling remains outstanding; current per-account login and OTP controls are persisted in PostgreSQL.
 - Password reset/change, MFA, device/session management, audit events and account deletion are not implemented.
-- SQLite WAL is durable for a single-node deployment only; migrate to PostgreSQL/Alembic and Redis before horizontal scaling.
+- Redis-backed distributed rate limiting and asymmetric JWT/JWKS remain hardening work for high-traffic/horizontally scaled deployments.
 - HS256 shared-secret validation is transitional; migrate to asymmetric signing/JWKS and revocation-aware internal identity checks.
-- Gateway routing, browser session/CSRF strategy and secret-manager integration remain outstanding.
+- Configure the public Gateway URL in `assets/js/config.js` and set `GATEWAY_ALLOWED_ORIGINS` to the exact HTTPS frontend origin before deployment. Never commit provider credentials.
 
 ## OTP configuration
 
