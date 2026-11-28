@@ -25,7 +25,7 @@ ADMIN_INTERNAL_TOKEN = os.getenv("ADMIN_INTERNAL_TOKEN", "")
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 ALLOWED_ROLES = {"default", "product", "architect", "uiux", "developer", "qa", "debugger", "release"}
 
-if APP_ENV == "production" and (len(ADMIN_INTERNAL_TOKEN) < 32 or ADMIN_INTERNAL_TOKEN.startswith("local-")):
+if APP_ENV == "production" and (len(ADMIN_INTERNAL_TOKEN) < 32 or any(marker in ADMIN_INTERNAL_TOKEN.lower() for marker in ("local-", "replace-with", "change-this", "example-secret"))):
     raise RuntimeError("ADMIN_INTERNAL_TOKEN must contain at least 32 characters in production.")
 if not ADMIN_INTERNAL_TOKEN:
     ADMIN_INTERNAL_TOKEN = "local-admin-internal-token-change-before-production"
