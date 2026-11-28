@@ -25,6 +25,8 @@ jobs:
         run: docker build -t appam-orchestrator:ci ./backend/orchestrator
       - name: Check JavaScript syntax
         run: node --check assets/js/config.js && node --check assets/js/auth.js && node --check assets/js/app.js && node --check assets/js/studio.js && node --check assets/js/billing.js && node --check assets/js/admin.js
+      - name: Verify Studio does not label design renderer as Android emulator
+        run: python scripts/validate_studio_runtime.py
       - name: Test browser Identity session restoration and refresh rotation
         run: node --test scripts/test_auth_client.test.cjs
       - name: Compile Python service modules
