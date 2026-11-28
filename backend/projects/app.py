@@ -426,6 +426,8 @@ class WorkspaceBatch(BaseModel):
     batch_id: str = Field(min_length=1, max_length=100)
     message: str = Field(default="Agent workspace update", min_length=1, max_length=200)
     files: list[BatchFile] = Field(min_length=1, max_length=100)
+    # Optional compare-and-swap guard for AI edits based on an immutable snapshot.
+    expected_version_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 @app.put("/v1/projects/{project_id}/workspace/batch")
@@ -464,6 +466,19 @@ def apply_workspace_batch(project_id: str, payload: WorkspaceBatch,
             if previous["request_hash"] != request_hash:
                 raise HTTPException(status_code=409, detail="Batch ID was already used with different content.")
             return json.loads(previous["response_json"])
+
+        # Compare-and-swap prevents a stale AI snapshot from overwriting newer edits.
+        if payload.expected_version_id is not None:
+            latest = conn.execute(
+                "SELECT id FROM project_versions WHERE project_id=? ORDER BY sequence DESC LIMIT 1",
+                (project_id,),
+            ).fetchone()
+            latest_id = latest["id"] if latest else None
+            if latest_id != payload.expected_version_id:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Workspace changed while this update was being prepared. Reload the latest version and retry.",
+                )
 
         current_count = conn.execute(
             "SELECT COUNT(*) AS n FROM project_files WHERE project_id=?", (project_id,)
