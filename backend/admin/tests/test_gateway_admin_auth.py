@@ -105,7 +105,7 @@ def admin_gateway_stack(tmp_path, monkeypatch):
         async def send(self, request, stream=True):
             upstream = REAL_ASYNC_CLIENT(
                 transport=REAL_ASGI_TRANSPORT(app=admin.app),
-                base_url=f"{request.url.scheme}://{request.url.netloc}",
+                base_url="http://admin.test:8007",
             )
             self.clients.append(upstream)
             return await upstream.send(request, stream=stream)
