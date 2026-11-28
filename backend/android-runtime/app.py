@@ -702,10 +702,10 @@ async def runtime_stream(websocket: WebSocket, session_id: str):
     if row["state"] != "running" or not runtime or runtime["process"].returncode is not None:
         await websocket.close(code=4409)
         return
-    runtime["stream_clients"] = runtime.get("stream_clients", 0) + 1
     runtime["last_activity"] = time.monotonic()
     serial = runtime["serial"]
     await websocket.send_json({"type": "auth_ack", "session_id": session_id})
+    runtime["stream_clients"] = runtime.get("stream_clients", 0) + 1
 
     async def stream_frames():
         while True:
@@ -716,7 +716,11 @@ async def runtime_stream(websocket: WebSocket, session_id: str):
 
     async def receive_input():
         while True:
-            message = await websocket.receive_json()
+            try:
+                message = await websocket.receive_json()
+            except ValueError:
+                await websocket.send_json({"type": "input_error", "message": "Input must be valid JSON."})
+                continue
             try:
                 result = await touch_input(serial, message)
                 await websocket.send_json(result)
