@@ -24,6 +24,12 @@ Pass an Identity access token as `Authorization: Bearer <token>`. Orchestrator f
 - If the downstream call fails, the plan remains retryable in `applying` state; a retry cannot duplicate the workspace version.
 - Plan records and history are owner-scoped.
 
-## Current agent limitation
+## Managed AI provider and agent pipeline
 
-The built-in Developer Agent generates a deterministic Android Kotlin starter project. The proposal lists requested agent roles, but no external managed LLM provider is connected yet. Users do not provide API keys. A server-side managed provider adapter and full Product/Architect/UI/QA agent execution remain future work. This service does not compile APKs.
+The Orchestrator calls an OpenAI-compatible `/chat/completions` endpoint from the server. Configure `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` in the backend environment (Compose reads these from the host environment). The default endpoint is OpenAI-compatible; providers exposing the same API contract can be used. The API key is never accepted from or returned to the browser.
+
+The sequential pipeline supports Product, Architect, UI/UX, Developer, QA, Debugger and Release roles. Outputs are passed forward as context. Developer must return a structured file manifest; paths, duplicate entries and file sizes are validated. If QA is selected, a negative QA decision stops proposal creation. The provider model and role outputs are stored with the plan and exposed in its detail response. Model selection remains server-controlled; client-supplied model names are not forwarded to the provider.
+
+If credentials/model are missing, the API fails closed with HTTP 503. Provider outages/rate limits also fail without silently falling back to templates. Invalid agent output or QA rejection prevents a plan from being persisted. Revisions rerun the selected agent pipeline and still require a fresh explicit user approval. No workspace writes happen during model execution.
+
+This phase connects real model calls, but it does not compile APKs, run Android instrumentation tests, provide live preview, or guarantee that arbitrary generated projects compile. Configure provider billing, quotas and data-processing terms before public launch.
