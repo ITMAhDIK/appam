@@ -48,7 +48,9 @@ def test_password_reset_does_not_reveal_unknown_accounts(recovery_client):
     response=recovery_client.post("/v1/auth/password-reset/request",json={
         "phone_or_email":"unknown@example.com"})
     assert response.status_code==202
-    assert response.json()=={"accepted":True}
+    assert response.json()["accepted"] is True
+    assert response.json()["challenge_id"]
+    assert response.json()["expires_in"] > 0
 
 def test_password_reset_wrong_code_is_rejected(recovery_client,monkeypatch):
     monkeypatch.setattr(otp_delivery,"deliver_otp",lambda **kwargs:None)
