@@ -33,6 +33,9 @@ def normalize(value):
     if len(digits)!=11 or not digits.startswith("09"): raise ValueError("Invalid contact")
     return "phone",digits
 
+class ResendVerification(BaseModel):
+    challenge_id: str
+
 class ResetRequest(BaseModel):
     phone_or_email: str = Field(min_length=5,max_length=254)
 
@@ -40,6 +43,29 @@ class ResetConfirm(BaseModel):
     challenge_id: str
     code: str = Field(pattern=r"^\d{6}$")
     new_password: str = Field(min_length=10,max_length=128)
+
+@router.post("/v1/auth/verification/resend",status_code=202)
+def resend_verification(payload: ResendVerification):
+    conn=connect()
+    try:
+        old=conn.execute("SELECT v.user_id,u.contact_type,u.contact,u.is_verified FROM verification_challenges v JOIN users u ON u.id=v.user_id WHERE v.id=?",(payload.challenge_id,)).fetchone()
+        if not old or old["is_verified"]:
+            raise HTTPException(404,"Verification challenge not found.")
+        now=int(time.time())
+        recent=conn.execute("SELECT created_at FROM verification_challenges WHERE user_id=? ORDER BY created_at DESC LIMIT 1",(old["user_id"],)).fetchone()
+        if recent and now-recent["created_at"]<COOLDOWN:
+            raise HTTPException(429,"Please wait before requesting another code.")
+        code=f"{secrets.randbelow(1000000):06d}"; cid=str(uuid.uuid4())
+        conn.execute("INSERT INTO verification_challenges(id,user_id,code_hash,expires_at,created_at) VALUES(?,?,?,?,?)",
+                     (cid,old["user_id"],code_hash(cid,code),now+TTL,now))
+        conn.commit()
+    finally: conn.close()
+    try: deliver_otp(kind=old["contact_type"],destination=old["contact"],code=code,purpose="signup")
+    except Exception as exc: raise HTTPException(503,"Verification delivery is temporarily unavailable.") from exc
+    result={"accepted":True,"challenge_id":cid,"expires_in":TTL}
+    if os.getenv("APP_ENV","development").lower()!="production":
+        result["development_verification_code"]=code
+    return result
 
 @router.post("/v1/auth/password-reset/request",status_code=202)
 def request_reset(payload: ResetRequest):
