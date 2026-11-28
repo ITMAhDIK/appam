@@ -41,6 +41,8 @@ cd backend
 cp .env.example .env
 # Replace IDENTITY_POSTGRES_PASSWORD, IDENTITY_JWT_SECRET and IDENTITY_OTP_PEPPER.
 docker compose up --build -d
+# When upgrading from the previous SQLite-backed release, migrate old accounts once:
+docker compose exec identity python migrate_sqlite_to_postgres.py
 ```
 
 Serve the frontend on `http://localhost:8000` (for example, from the repository root with `python -m http.server 8000`). For a public site, configure `assets/js/config.js` with the public HTTPS Gateway base URL ending in `/api`, and set `GATEWAY_ALLOWED_ORIGINS` to the exact frontend origin. GitHub Pages cannot reach a developer's localhost.
