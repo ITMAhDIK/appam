@@ -150,26 +150,26 @@ jobs:
         timeout-minutes: 12
         run: |
           mkdir -p "$RUNNER_TEMP/emulator-output"
-          emulator -avd appam-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel auto -no-snapshot -wipe-data > "$RUNNER_TEMP/emulator-output/emulator.log" 2>&1 &
-          adb wait-for-device
+          "$ANDROID_HOME/emulator/emulator" -avd appam-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel auto -no-snapshot -wipe-data > "$RUNNER_TEMP/emulator-output/emulator.log" 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
           for i in $(seq 1 120); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r')" = "1" ]; then break; fi
+            if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r')" = "1" ]; then break; fi
             sleep 2
           done
-          test "$(adb shell getprop sys.boot_completed | tr -d '\\r')" = "1"
+          test "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\\r')" = "1"
           APK="$RUNNER_TEMP/appam-output/app-debug.apk"
-          PACKAGE="$(aapt dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
-          ACTIVITY="$(aapt dump badging "$APK" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p")"
+          PACKAGE="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
+          ACTIVITY="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p")"
           test -n "$PACKAGE" && test -n "$ACTIVITY"
-          adb install -r "$APK"
-          adb shell am start -n "$PACKAGE/$ACTIVITY"
+          "$ANDROID_HOME/platform-tools/adb" install -r "$APK"
+          "$ANDROID_HOME/platform-tools/adb" shell am start -n "$PACKAGE/$ACTIVITY"
           sleep 5
-          adb shell input tap 540 960
+          "$ANDROID_HOME/platform-tools/adb" shell input tap 540 960
           sleep 1
-          adb shell screencap -p /sdcard/appam-screen.png
-          adb pull /sdcard/appam-screen.png "$RUNNER_TEMP/emulator-output/appam-screen.png"
+          "$ANDROID_HOME/platform-tools/adb" shell screencap -p /sdcard/appam-screen.png
+          "$ANDROID_HOME/platform-tools/adb" pull /sdcard/appam-screen.png "$RUNNER_TEMP/emulator-output/appam-screen.png"
           test -s "$RUNNER_TEMP/emulator-output/appam-screen.png"
-          adb shell pm list packages | grep -F "package:$PACKAGE"
+          "$ANDROID_HOME/platform-tools/adb" shell pm list packages | grep -F "package:$PACKAGE"
       - name: Upload emulator screenshot and boot diagnostics
         if: always()
         uses: actions/upload-artifact@v4
