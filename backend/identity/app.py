@@ -274,7 +274,12 @@ def signup(payload: SignupRequest):
         # Only expose OTP in local development so automated/manual local tests can verify.
         if APP_ENV != "production":
             result["development_verification_code"] = code
-        return result
+    from otp_delivery import deliver_otp
+    try:
+        deliver_otp(kind=kind, destination=contact, code=code, purpose="signup")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Verification delivery is temporarily unavailable.") from exc
+    return result
 
 
 @app.post("/v1/auth/verify")
