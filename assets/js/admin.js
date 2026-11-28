@@ -128,12 +128,19 @@
   $("#connectBtn").addEventListener("click",async()=>{
     accessToken=$("#accessToken").value.trim().replace(/^Bearer\s+/i,"");
     if(!accessToken){message("توکن دسترسی را وارد کن.",true);return;}
+    const previousToken=sessionStorage.getItem("appam.accessToken")||"";
+    sessionStorage.setItem("appam.accessToken",accessToken);
     try {
       await api("/v1/overview");
-      sessionStorage.setItem("appam.adminAccessToken",accessToken);\n      sessionStorage.setItem("appam.accessToken",accessToken);
+      sessionStorage.setItem("appam.adminAccessToken",accessToken);
       $("#authGate").classList.add("hidden");$("#adminApp").classList.remove("hidden");
       message("دسترسی مدیر تأیید شد.");showTab("overview");
-    } catch(error) { accessToken="";message(error.message,true); }
+    } catch(error) {
+      accessToken="";
+      if(previousToken)sessionStorage.setItem("appam.accessToken",previousToken);
+      else sessionStorage.removeItem("appam.accessToken");
+      message(error.message,true);
+    }
   });
   $("#refreshBtn").addEventListener("click",()=>load(currentTab)
     .then(()=>message("اطلاعات به‌روزرسانی شد.")).catch(e=>message(e.message,true)));
