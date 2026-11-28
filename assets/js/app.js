@@ -23,7 +23,7 @@
     $("#planContent").innerHTML='<h4>هدف محصول</h4><p>'+escapeHtml(project.idea)+'</p><h4>تیم پیشنهادی ایجنت‌ها</h4><ul><li>Product Agent — استخراج نیازمندی‌ها و سناریوهای کاربر</li><li>Architect Agent — معماری Android با Kotlin و طراحی داده</li><li>UI/UX Agent — طراحی صفحات فارسی و راست‌چین</li><li>Developer Agent — پیاده‌سازی اپلیکیشن و منطق کسب‌وکار</li><li>QA Agent — تست واحد، یکپارچگی و رابط کاربری</li><li>Debugger Agent — تحلیل لاگ‌ها و رفع خطا</li><li>Release Agent — ساخت APK قابل نصب و آماده‌سازی خروجی</li></ul><h4>مراحل تحویل</h4><p>طراحی اولیه ← پیاده‌سازی ← پیش‌نمایش و اصلاح ← تست ← ساخت APK و بسته سورس</p>';
     open("planModal");
   });
-  $("#approvePlan").addEventListener("click",()=>{close($("#planModal"));toast("طرح تأیید شد! اجرای واقعی ایجنت‌ها پس از اتصال سرویس‌های هوش مصنوعی فعال می‌شود.");});
+  $("#approvePlan").addEventListener("click",()=>{close($("#planModal"));location.href="./studio.html?name="+encodeURIComponent(project.name)+"&idea="+encodeURIComponent(project.idea);});
   $("#changePlan").addEventListener("click",()=>$("#changeBox").classList.add("show"));
   $("#submitChanges").addEventListener("click",()=>{const v=$("#changeText").value.trim();if(!v){toast("لطفاً تغییرات موردنظرت را بنویس.");return;}project.idea+="\n\nتغییرات درخواستی: "+v;$("#changeBox").classList.remove("show");$("#changeText").value="";toast("تغییرات ثبت شد. طرح جدید باید توسط Orchestrator تولید شود.");});
   function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
