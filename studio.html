@@ -10,10 +10,9 @@
 <aside class="files-panel panel">
 <div class="panel-head"><b>فایل‌های پروژه</b><button class="icon-button" title="گزینه‌ها">•••</button></div>
 <div class="project-root">⌄　 <b id="treeProjectName">my-android-app</b></div>
-<div class="file-tree">
-<button class="tree-row folder">⌄　📁 app</button><button class="tree-row folder indent">⌄　📁 src</button><button class="tree-row folder indent2">⌄　📁 main</button><button class="tree-row file active indent3" data-file="MainActivity.kt">◇　MainActivity.kt</button><button class="tree-row file indent3" data-file="HomeScreen.kt">◇　HomeScreen.kt</button><button class="tree-row file indent3" data-file="Theme.kt">◇　Theme.kt</button><button class="tree-row folder indent2">›　📁 res</button><button class="tree-row folder indent">›　📁 test</button><button class="tree-row file">◇　build.gradle.kts</button><button class="tree-row file">◇　settings.gradle.kts</button></div>
-<div class="file-info"><span>فایل انتخاب‌شده</span><b id="selectedFile">MainActivity.kt</b><small>Kotlin · UTF-8</small></div>
-<div class="panel-foot"><span>● پروژه محلی</span><span>نسخه ۰.۱.۰</span></div>
+<div class="file-tree"><p class="file-tree-empty">در حال بارگذاری فایل‌های Workspace…</p></div>
+<div class="file-info"><span>فایل انتخاب‌شده</span><b id="selectedFile">هیچ فایلی انتخاب نشده</b><small>فایل‌های واقعی پروژه</small></div>
+<div class="panel-foot"><span>● سرویس Workspace</span><span>آخرین نسخه</span></div>
 </aside>
 <main class="preview-panel panel">
 <div class="preview-head"><div><b>پیش‌نمایش اپلیکیشن</b><span class="preview-sub">نمای موبایل · Android</span></div><div class="preview-actions"><button class="device active" data-device="phone">▯ موبایل</button><button class="device" data-device="tablet">▭ تبلت</button><button class="icon-button" id="refreshPreview" title="تازه‌سازی">↻</button></div></div>
@@ -23,7 +22,7 @@
 <aside class="chat-panel panel">
 <div class="panel-head"><div class="assistant-title"><span class="assistant-mark">✦</span><div><b>دستیار Appam</b><small><i></i> آماده گفتگو</small></div></div><button class="icon-button" title="گفتگوی جدید" id="newChat">＋</button></div>
 <div class="chat-context"><span>پروژه فعال</span><b id="chatProjectName">پروژه جدید</b><small>مدل: انتخاب خودکار Appam</small></div>
-<div class="chat-messages" id="chatMessages"><div class="message assistant"><span class="message-avatar">✦</span><div><small>دستیار Appam</small><p>پروژه‌ات در محیط Studio باز شده! می‌توانی هر تغییری را با زبان ساده توضیح بدهی.</p><p>مثلاً بگو: «رنگ دکمه اصلی را آبی کن» یا «یک صفحه ورود با شماره موبایل اضافه کن».</p></div></div><div class="message user"><div><small>تو</small><p>رنگ دکمه اصلی را سبز کن.</p></div></div><div class="message assistant"><span class="message-avatar">✦</span><div><small>دستیار Appam</small><p>در این نمونه تعاملی، تغییرات واقعی روی سورس و APK انجام نمی‌شود. پس از اتصال Orchestrator و Workspace، درخواستت به ایجنت Developer ارسال خواهد شد.</p></div></div></div>
+<div class="chat-messages" id="chatMessages"><div class="message assistant"><span class="message-avatar">✦</span><div><small>دستیار Appam</small><p>درخواست تغییرت را بنویس. Studio آن را به Orchestrator می‌فرستد؛ فایل‌های Workspace خوانده می‌شوند و تغییرات فقط پس از تأیید QA ذخیره خواهند شد.</p></div></div></div>
 <div class="chat-suggestions"><button data-prompt="رنگ‌بندی اپلیکیشن را تغییر بده">🎨 تغییر ظاهر</button><button data-prompt="یک صفحه ورود به اپلیکیشن اضافه کن">🔐 افزودن ورود</button></div>
 <form class="chat-composer" id="chatForm"><textarea id="chatInput" rows="2" placeholder="تغییر موردنظرت را بنویس..." aria-label="پیام به دستیار"></textarea><div class="composer-bottom"><span>AI می‌تواند اشتباه کند؛ تغییرات مهم را بررسی کن.</span><button type="submit" aria-label="ارسال پیام">↑</button></div></form>
 </aside>
