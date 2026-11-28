@@ -243,21 +243,10 @@ def owned_studio_conversation(conn, conversation_id: str, project_id: str, owner
 
 @app.get("/v1/projects/{project_id}/conversations")
 async def list_studio_conversations(project_id: str,
+        authorization: str | None = Header(default=None),
         user: dict = Depends(current_user),
         projects: httpx.AsyncClient = Depends(get_projects_client)):
-    await require_owned_project(projects, project_id, "Bearer " + "") if False else None
-    # Projects service remains the authority for project ownership.
-    try:
-        response = await projects.get(f"/v1/projects/{project_id}",
-            headers={"Authorization": ""})
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Project service is unavailable.") from exc
-    if response.status_code == 401:
-        raise HTTPException(401, "Project service rejected authentication.")
-    if response.status_code == 404:
-        raise HTTPException(404, "Project not found.")
-    if response.status_code != 200:
-        raise HTTPException(503, "Project service is temporarily unavailable.")
+    await require_owned_project(projects, project_id, authorization)
     with db() as conn:
         rows = conn.execute(
             """SELECT c.id,c.project_id,c.title,c.created_at,c.updated_at,
@@ -315,104 +304,159 @@ async def studio_chat(project_id: str, payload: StudioChatRequest,
                       authorization: str | None = Header(default=None),
                       user: dict = Depends(current_user),
                       projects: httpx.AsyncClient = Depends(get_projects_client)):
-    """Run a real Developer + QA edit against the latest owned workspace snapshot."""
+    """Persist each Studio turn and apply only QA-approved changes to the owned Workspace."""
     project = await require_owned_project(projects, project_id, authorization)
+    timestamp = now_ts()
+    conversation_id = payload.conversation_id
+    with db() as conn:
+        if conversation_id:
+            owned_studio_conversation(conn, conversation_id, project_id, user["id"])
+        else:
+            conversation_id = str(uuid.uuid4())
+            title = payload.message.strip()[:72] or "گفتگوی جدید"
+            conn.execute(
+                "INSERT INTO studio_conversations(id,owner_id,project_id,title,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                (conversation_id, user["id"], project_id, title, timestamp, timestamp),
+            )
+        user_message_id = str(uuid.uuid4())
+        conn.execute(
+            """INSERT INTO studio_messages(id,conversation_id,owner_id,role,content,status,created_at)
+               VALUES(?,?,?,'user',?,'processing',?)""",
+            (user_message_id, conversation_id, user["id"], payload.message, timestamp),
+        )
+        conn.execute("UPDATE studio_conversations SET updated_at=? WHERE id=?",
+                     (timestamp, conversation_id))
+
+    def fail(status_code: int, detail: str):
+        failed_at = now_ts()
+        with db() as conn:
+            conn.execute("UPDATE studio_messages SET status='failed' WHERE id=?",
+                         (user_message_id,))
+            conn.execute(
+                """INSERT INTO studio_messages(
+                    id,conversation_id,owner_id,role,content,status,created_at
+                ) VALUES(?,?,?,'assistant',?,'failed',?)""",
+                (str(uuid.uuid4()), conversation_id, user["id"], detail, failed_at),
+            )
+            conn.execute("UPDATE studio_conversations SET updated_at=? WHERE id=?",
+                         (failed_at, conversation_id))
+        raise HTTPException(status_code, detail)
+
     try:
-        versions_response = await projects.get(f"/v1/projects/{project_id}/versions",
+        versions_response = await projects.get(
+            f"/v1/projects/{project_id}/versions",
             headers={"Authorization": authorization or ""}, params={"limit": 1})
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Workspace version service is unavailable.") from exc
+    except httpx.HTTPError:
+        return fail(503, "Workspace version service is unavailable.")
     if versions_response.status_code != 200:
-        if versions_response.status_code >= 500:
-            raise HTTPException(503, "Workspace version service is temporarily unavailable.")
-        raise HTTPException(502, "Could not load the current workspace version.")
+        return fail(503 if versions_response.status_code >= 500 else 502,
+                    "Could not load the current workspace version.")
     versions = versions_response.json().get("items", [])
     if not versions:
-        raise HTTPException(409, "The project has no generated workspace yet. Create its first project from the idea flow.")
+        return fail(409, "The project has no generated workspace yet. Create its first project from the idea flow.")
     version_id = versions[0].get("id")
     try:
-        snapshot_response = await projects.get(f"/v1/projects/{project_id}/versions/{version_id}",
+        snapshot_response = await projects.get(
+            f"/v1/projects/{project_id}/versions/{version_id}",
             headers={"Authorization": authorization or ""})
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Workspace snapshot service is unavailable.") from exc
+    except httpx.HTTPError:
+        return fail(503, "Workspace snapshot service is unavailable.")
     if snapshot_response.status_code != 200:
-        raise HTTPException(502, "Could not load the current workspace snapshot.")
+        return fail(502, "Could not load the current workspace snapshot.")
     snapshot = snapshot_response.json().get("version", {}).get("files", {})
     if not isinstance(snapshot, dict) or not snapshot:
-        raise HTTPException(409, "The current workspace is empty; there are no source files for AI to edit.")
+        return fail(409, "The current workspace is empty; there are no source files for AI to edit.")
     if len(snapshot) > 100:
-        raise HTTPException(413, "The current workspace is too large for a single AI edit request.")
+        return fail(413, "The current workspace is too large for a single AI edit request.")
     context_files = []
     for path, item in snapshot.items():
         if not isinstance(item, dict) or not isinstance(item.get("content"), str):
-            raise HTTPException(502, "The current workspace contains an unreadable source file.")
+            return fail(502, "The current workspace contains an unreadable source file.")
         if workspace_file_contains_secret(path, item["content"]):
-            raise HTTPException(
-                422,
-                "Workspace contains a likely credential or private-key file. Move secrets to server-side environment configuration before using Studio AI.",
-            )
+            return fail(422, "Workspace contains a likely credential or private-key file. Move secrets to server-side environment configuration before using Studio AI.")
         context_files.append({"path": path, "content": item["content"],
                               "content_type": item.get("content_type", "text/plain")})
     context_bytes = len(json.dumps(context_files, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     if context_bytes > STUDIO_MAX_CONTEXT_BYTES:
-        raise HTTPException(
-            413,
-            "Workspace source exceeds the Studio AI context limit. Reduce the project context and retry.",
-        )
+        return fail(413, "Workspace source exceeds the Studio AI context limit. Reduce the project context and retry.")
+
     instruction = ("Modify the existing Android project, preserving unrelated behavior. "
         "Return the COMPLETE updated file manifest, not snippets or a patch. Use existing files as source of truth.\n\n"
         f"Project: {project.get('name', 'Appam project')}\n"
         f"Original description: {project.get('description', '')}\n"
         f"User change request: {payload.message}")
     try:
-        pipeline = await run_agent_pipeline(project_name=project.get("name", "Appam project"),
+        pipeline = await run_agent_pipeline(
+            project_name=project.get("name", "Appam project"),
             idea=instruction, selected_agents=["developer", "qa"], phase="execution",
             prior_outputs={"studio_context": {"existing_files": context_files,
                 "current_version_id": version_id, "requested_change": payload.message}})
     except AIConfigurationError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        return fail(503, str(exc))
     except AIProviderError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        return fail(503, str(exc))
     except AgentOutputError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        return fail(502, str(exc))
+    except Exception:
+        return fail(502, "AI processing failed unexpectedly. The previous Workspace version is unchanged.")
+
     files = pipeline.get("files", [])
     if not files:
-        raise HTTPException(502, "Developer Agent returned no project files.")
-    if any(
-        not isinstance(item, dict)
-        or not isinstance(item.get("path"), str)
-        or not isinstance(item.get("content"), str)
-        or workspace_file_contains_secret(item["path"], item["content"])
-        for item in files
-    ):
-        raise HTTPException(502, "Developer Agent output contains a likely credential or private key; no files were saved.")
+        return fail(502, "Developer Agent returned no project files.")
+    if any(not isinstance(item, dict) or not isinstance(item.get("path"), str)
+           or not isinstance(item.get("content"), str)
+           or workspace_file_contains_secret(item["path"], item["content"]) for item in files):
+        return fail(502, "Developer Agent output contains a likely credential or private key; no files were saved.")
     if pipeline.get("agent_results", {}).get("qa", {}).get("approved") is not True:
-        raise HTTPException(502, "QA Agent did not approve the generated workspace changes.")
+        return fail(502, "QA Agent did not approve the generated workspace changes.")
+
     batch_id = "studio-" + str(uuid.uuid4())
     await publish_usage_records(pipeline, user["id"], project_id, batch_id)
     try:
-        response = await projects.put(f"/v1/projects/{project_id}/workspace/batch",
+        response = await projects.put(
+            f"/v1/projects/{project_id}/workspace/batch",
             headers={"Authorization": authorization or ""},
             json={"batch_id": batch_id, "message": "Studio AI: " + payload.message[:160],
                   "expected_version_id": version_id, "files": files})
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Workspace service is unavailable; retry the AI edit.") from exc
+    except httpx.HTTPError:
+        return fail(503, "Workspace service is unavailable; retry the AI edit.")
     if response.status_code == 401:
-        raise HTTPException(401, "Workspace service rejected authentication.")
+        return fail(401, "Workspace service rejected authentication.")
     if response.status_code == 404:
-        raise HTTPException(404, "Project not found.")
+        return fail(404, "Project not found.")
     if response.status_code == 409:
-        raise HTTPException(409, "Workspace changed while AI was working; no stale files were saved. Reload the latest version and retry.")
+        return fail(409, "Workspace changed while AI was working; no stale files were saved. Reload the latest version and retry.")
     if response.status_code in (413, 422):
-        raise HTTPException(response.status_code, "Workspace service rejected the generated files because a configured workspace limit or validation rule was exceeded.")
+        return fail(response.status_code, "Workspace service rejected the generated files because a configured workspace limit or validation rule was exceeded.")
     if response.status_code >= 500:
-        raise HTTPException(503, "Workspace service failed to save AI changes.")
+        return fail(503, "Workspace service failed to save AI changes.")
     if response.status_code not in (200, 201):
-        raise HTTPException(502, "Workspace service rejected the AI file batch.")
-    return {"project_id": project_id, "applied": True,
-        "version": response.json().get("version"),
+        return fail(502, "Workspace service rejected the AI file batch.")
+
+    assistant_message = (
+        "تغییرات توسط Developer تولید و QA تأیید شدند و در Workspace ذخیره شدند. "
+        f"تعداد فایل‌های همگام‌شده: {len(files)}"
+    )
+    completed_at = now_ts()
+    with db() as conn:
+        conn.execute("UPDATE studio_messages SET status='completed' WHERE id=?",
+                     (user_message_id,))
+        conn.execute(
+            """INSERT INTO studio_messages(
+                id,conversation_id,owner_id,role,content,status,metadata_json,created_at
+            ) VALUES(?,?,?,'assistant',?,'completed',?,?)""",
+            (str(uuid.uuid4()), conversation_id, user["id"], assistant_message,
+             json.dumps({"provider_model": pipeline.get("provider_model"),
+                         "version_id": response.json().get("version", {}).get("id"),
+                         "files": len(files)}, ensure_ascii=False), completed_at),
+        )
+        conn.execute("UPDATE studio_conversations SET updated_at=? WHERE id=?",
+                     (completed_at, conversation_id))
+    return {"project_id": project_id, "conversation_id": conversation_id,
+        "applied": True, "version": response.json().get("version"),
         "files": len(files), "provider_model": pipeline.get("provider_model"),
         "agent_results": pipeline.get("agent_results", {}),
+        "assistant_message": assistant_message,
         "message": "AI changes generated, QA-approved and saved to the workspace."}
 
 @app.post("/v1/plans",status_code=status.HTTP_201_CREATED)
