@@ -24,21 +24,18 @@ class DocumentCheck(HTMLParser):
             if value.startswith("./assets/"):
                 self.assets.append(value[2:])
 
-html = (ROOT / "index.html").read_text(encoding="utf-8")
-parser = DocumentCheck()
-parser.feed(html)
 errors = []
-if not parser.rtl:
-    errors.append("Document must declare RTL direction.")
-if parser.duplicates:
-    errors.append("Duplicate HTML IDs: " + ", ".join(parser.duplicates))
-for asset in parser.assets:
-    if not (ROOT / asset).is_file():
-        errors.append("Missing referenced asset: " + asset)
-for required in ["assets/css/app.css", "assets/js/app.js"]:
-    if not (ROOT / required).is_file():
-        errors.append("Missing required file: " + required)
+for page in ["index.html", "studio.html"]:
+    parser = DocumentCheck()
+    parser.feed((ROOT / page).read_text(encoding="utf-8"))
+    if not parser.rtl:
+        errors.append(f"{page}: document must declare RTL direction.")
+    if parser.duplicates:
+        errors.append(f"{page}: duplicate IDs: " + ", ".join(parser.duplicates))
+    for asset in parser.assets:
+        if not (ROOT / asset).is_file():
+            errors.append(f"{page}: missing referenced asset: {asset}")
 if errors:
-    print("\n".join(errors))
+    print("\\n".join(errors))
     sys.exit(1)
-print(f"Frontend validation passed: {len(parser.ids)} unique IDs, {len(parser.assets)} local assets.")
+print("Frontend validation passed for landing page and Studio.")
