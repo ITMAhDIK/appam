@@ -19,10 +19,8 @@
 ```bash
 cd backend
 docker compose up --build -d identity
-# Run once when upgrading from a previous SQLite-backed deployment:
-docker compose exec identity python migrate_sqlite_to_postgres.py
 ```
-The Docker Compose stack provisions a dedicated PostgreSQL 16 database in the persistent `identity_db_data` volume. Identity uses PostgreSQL whenever `IDENTITY_DATABASE_URL` is configured. SQLite is retained only as a local/unit-test adapter. The previous `identity_data` volume is mounted read-only at `/legacy-data` so existing accounts can be migrated before opening registration to users. For direct development:
+The Docker Compose stack provisions a dedicated PostgreSQL 16 database in the persistent `identity_db_data` volume. A one-shot `identity-migrate` job initializes its schema and migrates any previous `identity_data` SQLite volume before Identity and Gateway start. The old volume is mounted read-only and preserved. Identity uses PostgreSQL in Compose; SQLite is retained only as a local/unit-test adapter. For direct development:
 ```bash
 cd backend/identity
 python -m pip install -r requirements.txt
@@ -32,7 +30,7 @@ pytest -q
 
 ## Legacy SQLite migration
 
-When upgrading from an earlier Compose release, run `docker compose exec identity python migrate_sqlite_to_postgres.py` after PostgreSQL is healthy and before allowing new registrations. The script is idempotent, refuses to merge into a non-empty user table, maps roles by name, and migrates password hashes, verified contacts, OTP/reset challenges and refresh-session records in one PostgreSQL transaction. If no old SQLite file exists, it reports a safe skip. Keep the old Docker volume and a backup until the migration has been verified.
+On Compose startup, `identity-migrate` runs after PostgreSQL becomes healthy and before Identity/Gateway start. It creates the PostgreSQL schema, then migrates password hashes, verified contacts, roles, OTP/reset challenges, login attempts and refresh-session records in one transaction. The migration is idempotent, refuses to merge into an already-populated target, and safely skips when no old SQLite file exists. The old volume remains mounted read-only; keep a backup until migration counts have been checked.
 
 ## Security controls
 - Argon2id password hashing.
