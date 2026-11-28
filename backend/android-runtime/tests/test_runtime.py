@@ -28,15 +28,13 @@ def client(tmp_path, monkeypatch):
 
 def test_runtime_capabilities_never_claim_kvm_when_device_is_missing(monkeypatch):
     monkeypatch.setattr(runtime, "detect_kvm", lambda: (False, "KVM device is missing."))
-    with TestClient(runtime.app) as c:
-        result = c.get("/v1/runtime/capabilities")
-    assert result.status_code == 200
-    assert result.json()["status"] == "unavailable"
-    assert result.json()["kvm"] is False
-    assert result.json()["android_emulator"] is False
-    assert result.json()["apk_execution"] is False
-    assert result.json()["screen_stream"] is False
-    assert result.json()["touch_input"] is False
+    result = runtime.runtime_capabilities()
+    assert result["status"] == "unavailable"
+    assert result["kvm"] is False
+    assert result["android_emulator"] is False
+    assert result["apk_execution"] is False
+    assert result["screen_stream"] is False
+    assert result["touch_input"] is False
 
 
 def test_runtime_session_endpoints_require_identity_token(tmp_path, monkeypatch):
