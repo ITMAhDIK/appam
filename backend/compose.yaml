@@ -30,6 +30,17 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      IDENTITY_OTP_PEPPER: ${IDENTITY_OTP_PEPPER:-}
+      IDENTITY_OTP_TTL_SECONDS: ${IDENTITY_OTP_TTL_SECONDS:-600}
+      IDENTITY_OTP_RESEND_COOLDOWN_SECONDS: ${IDENTITY_OTP_RESEND_COOLDOWN_SECONDS:-60}
+      IDENTITY_PASSWORD_RESET_TTL_SECONDS: ${IDENTITY_PASSWORD_RESET_TTL_SECONDS:-600}
+      KAVENEGAR_API_KEY: ${KAVENEGAR_API_KEY:-}
+      KAVENEGAR_OTP_TEMPLATE: ${KAVENEGAR_OTP_TEMPLATE:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - identity_data:/data
   orchestrator:
@@ -78,9 +89,23 @@ services:
   android-build:
     build: ./android-build
     ports: ["8005:8005"]
-    environment: { PORT: "8005" }
+    environment:
+      PORT: "8005"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      PROJECTS_URL: http://projects:8003
+      ANDROID_BUILD_DATABASE_PATH: /data/android-builds.sqlite3
+      ANDROID_BUILD_DATA_DIR: /data/builds
+      ANDROID_BUILD_K8S_NAMESPACE: ${ANDROID_BUILD_K8S_NAMESPACE:-appam-builds}
+      ANDROID_BUILD_PVC_NAME: ${ANDROID_BUILD_PVC_NAME:-appam-android-build-data}
+      ANDROID_BUILD_WORKER_IMAGE: ${ANDROID_BUILD_WORKER_IMAGE:-ghcr.io/itmahdik/appam-android-builder:feat-appam-platform-foundation}
+      ANDROID_BUILD_TIMEOUT_SECONDS: ${ANDROID_BUILD_TIMEOUT_SECONDS:-1800}
+    volumes:
+      - android_build_data:/data
+    depends_on: [projects]
 
 volumes:
   identity_data:
   projects_data:
   orchestrator_data:
+  android_build_data:

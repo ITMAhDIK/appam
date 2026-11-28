@@ -4,29 +4,34 @@ Appam is developed as independently deployable services with explicit ownership 
 
 ## Implemented service foundations
 
-- **Identity Service:** signup, contact verification challenge, login, JWT access and rotating refresh tokens, logout, roles, admin user management and active-account controls.
+- **Identity Service:** signup, OTP delivery adapters, verification resend, password recovery, Argon2id passwords, JWT access and rotating refresh tokens, logout, roles and administrator controls.
 - **Project & Workspace:** owns project metadata, source files and immutable snapshots; enforces owner isolation and supports idempotent atomic workspace batches.
-- **Orchestrator:** persists user-owned proposals, checks project ownership through Project & Workspace, waits for explicit approval, and applies generated file batches through the workspace API.
+- **Orchestrator:** persists user-owned proposals, checks project ownership through Project & Workspace, waits for explicit approval and applies generated file batches through the workspace API.
+- **Android Build:** retrieves an owner-authorized immutable workspace version, schedules an isolated Gradle Job, tracks job status/logs and delivers a checksum-verified debug APK.
 
 ## Remaining service boundaries
 
-- **API Gateway:** public entry point, routing, request limits and cross-cutting policies.
-- **Managed AI Agent Provider:** Orchestrator uses a server-configured OpenAI-compatible chat-completions API. Product, Architect, UI/UX, Developer, QA, Debugger and Release agents can run sequentially, sharing prior outputs. Developer file manifests are validated and optional QA rejection blocks proposal creation. Missing provider credentials fail closed; users never supply API keys.
+- **API Gateway:** public entry point, authenticated routing, request limits and cross-cutting policies.
+- **Managed AI Agent Provider:** Orchestrator uses a server-configured OpenAI-compatible chat-completions API. Product, Architect, UI/UX, Developer, QA, Debugger and Release agents run sequentially with approval gating. Provider credentials remain server-side.
 - **Billing:** plans, orders, payments and entitlements.
-- **Android Build:** isolated Gradle build jobs, artifact storage and APK delivery.
 
 ## Approval-gated project lifecycle
 
 1. A user creates a project through Project & Workspace.
 2. Orchestrator verifies project ownership using the user's Identity access token.
-3. The Product, Architect and UI/UX planning roles invoke the managed model and prepare the proposal. No source files are generated and no workspace writes occur at this point.
+3. Product, Architect and UI/UX prepare a proposal without writing source files.
 4. The user explicitly approves the proposal.
-5. Only after approval, Developer, QA, Debugger and Release roles run sequentially using the planning outputs as context. Developer output is validated and QA rejection blocks the write.
-6. Orchestrator applies the complete file set through the workspace batch API.
-7. Project & Workspace applies all file upserts atomically and records one immutable version. The plan ID is the idempotency key for safe retries.
-8. A revision request reruns planning roles but does not modify files; a new explicit approval is required before execution roles run again.
-9. Android Build will later consume a selected workspace version and produce an APK.
+5. Developer, QA, Debugger and Release run after approval; Developer output is validated and QA rejection blocks the write.
+6. Orchestrator applies the file set through the workspace batch API.
+7. Project & Workspace applies all file upserts atomically and records one immutable version.
+8. Android Build receives the project and selected version IDs, forwards the caller's authorization to Project & Workspace, and fetches that exact immutable snapshot.
+9. The API writes the source into a per-build directory on a shared ReadWriteMany PVC and creates a short-lived Kubernetes Job.
+10. The Job runs Gradle in a non-root, resource-limited worker with no service-account token and no access to other build directories.
+11. The worker creates and validates a debug APK, writes the artifact and SHA-256 metadata to the build directory, then exits.
+12. Android Build updates the durable build record and serves the APK only to the owning user.
 
 ## Deployment constraints
 
-Local development uses separate SQLite volumes for Identity, Projects and Orchestrator. This is persistent single-instance storage, not a horizontally scalable production data tier. SMS/email OTP delivery, gateway routing, Studio integration and APK compilation remain unimplemented. Managed AI requires server-side `AI_API_KEY` and `AI_MODEL` environment variables.
+Identity, Projects, Orchestrator and Android Build still use SQLite single-instance adapters. Android Build therefore runs one controller replica with a ReadWriteMany volume shared with ephemeral Jobs. Horizontal scaling requires PostgreSQL/Alembic and object storage for artifacts. Build pods need outbound HTTPS for Gradle dependency resolution; production must enforce an egress allowlist or internal artifact mirror.
+
+The Android worker receives no application secrets or signing keys. Only debug APK builds are enabled; release signing requires a dedicated audited signing service. Live provider credentials, production data services, gateway routing and Studio integration remain outstanding.

@@ -1,34 +1,36 @@
 # Backend services
 
-Independently deployable FastAPI services. Identity, Project & Workspace, and the approval-gated Orchestrator have tested local implementations. Gateway routing, managed LLM execution, Billing, and Android APK builds remain separate integration phases.
+Independently deployable FastAPI services for Appam.
 
 ## Run locally
+
 ```bash
 docker compose up --build
 ```
 
-Gateway: http://localhost:8080/health
-Identity: http://localhost:8001/health
-Orchestrator: http://localhost:8002/health
-Projects: http://localhost:8003/health
-Billing: http://localhost:8004/health
+Gateway: http://localhost:8080/health  
+Identity: http://localhost:8001/health  
+Orchestrator: http://localhost:8002/health  
+Projects: http://localhost:8003/health  
+Billing: http://localhost:8004/health  
 Android Build: http://localhost:8005/health
 
 ## Service status
 
-- **Identity:** signup, contact verification challenge, login, JWT access tokens, rotating refresh tokens, logout, roles, admin user listing, role assignment/removal, account activation/deactivation, Argon2id password hashing, rate limiting and tests. See `identity/README.md`.
-- **Project & Workspace:** authenticated project CRUD, owner isolation, workspace file CRUD, path validation, size/file-count limits, automatic immutable snapshots, version history, restore, and atomic idempotent batch writes for agent output. See `projects/README.md`.
-- **Orchestrator:** authenticated plan creation against an owned project, persisted proposals, explicit approval gate, revision requests, owner-scoped plan history, and idempotent application to Project & Workspace. See `orchestrator/README.md`.
-- **Gateway, Billing, Android Build:** scaffolds; public routing, commerce and real APK compilation remain to be implemented.
+- **Identity:** signup, OTP verification delivery adapters (Kavenegar SMS / SMTP email), resend cooldown, login, JWT access tokens, rotating refresh tokens, password recovery, refresh-session revocation, roles and administrator controls. Real delivery requires server-side provider credentials. See `identity/README.md`.
+- **Project & Workspace:** authenticated project CRUD, owner isolation, workspace file CRUD, path validation, size/file-count limits, automatic immutable snapshots, version history, restore, atomic idempotent batch writes, SQLite WAL durability and verified online backup. See `projects/README.md`.
+- **Orchestrator:** server-managed OpenAI-compatible provider adapter, approval-gated Product/Architect/UIUX planning, post-approval Developer/QA/Debugger/Release execution, owner-scoped plan history and idempotent workspace application. See `orchestrator/README.md`.
+- **Android Build:** authenticated build API, immutable workspace snapshot retrieval, isolated Kubernetes Gradle Jobs, resource limits, build logs/status, APK integrity checks and owner-scoped download. See `android-build/README.md`.
+- **Gateway and Billing:** still scaffolds; authenticated public routing, billing/payment integrations and full Studio wiring remain outstanding.
 
-Orchestrator forwards the user's signed Identity access token to Project & Workspace. It does not accept client-supplied owner IDs. Plans cannot mutate workspace files until explicit approval. A durable plan ID is also used as the workspace batch idempotency key, so retries after partial network failures do not create duplicate versions.
+## Android Build
 
-**Managed AI:** Orchestrator now calls a server-configured OpenAI-compatible chat-completions provider. Set `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` in the backend environment; Compose passes them only to the Orchestrator. Optional `AI_MODEL_PRODUCT`, `AI_MODEL_ARCHITECT`, `AI_MODEL_UIUX`, `AI_MODEL_DEVELOPER`, `AI_MODEL_QA`, `AI_MODEL_DEBUGGER`, and `AI_MODEL_RELEASE` variables override the default model per agent role. Users never submit provider credentials. Product, Architect and UI/UX first prepare a proposal. Only after explicit user approval do Developer, QA, Debugger and Release run; prior planning outputs are passed as context. QA rejection prevents workspace writes. The Developer Agent returns a validated file manifest, and QA rejection blocks proposal persistence. Missing credentials fail closed with HTTP 503; there is no silent deterministic fallback. Provider/model configuration and agent outputs are stored with each plan.
+The Android Build API is included in Docker Compose, but local Compose does not create a Kubernetes cluster or the shared ReadWriteMany PVC. In that mode `/health` reports `degraded` until a Kubernetes executor and worker image are reachable. Deploy the controller and isolated worker using `android-build/kubernetes/runtime.yaml`; publish both images using `.github/workflows/android-build-images.yml`.
 
-The model integration generates source files but does not compile APKs, execute Android tests or provide live preview. Generated projects still require the separate Android Build phase and build verification.
+The build endpoint accepts an owned `project_id` and immutable `project_version_id`. It retrieves that exact snapshot through Project & Workspace using the caller's bearer token, writes the source into a per-build shared-volume directory, then schedules a restricted Kubernetes Job. The worker runs JDK 17, Gradle 9.6.0, Android SDK 36 and AGP 9.4.0. The current release produces one signed debug APK; release signing remains disabled until a managed signing service exists.
 
-Project & Workspace and Orchestrator validate Identity-issued access JWTs using the shared `IDENTITY_JWT_SECRET`, issuer `appam-identity`, and access-token type. This HS256 shared-secret arrangement is transitional; use asymmetric signing/JWKS and revocation-aware identity checks before multi-service production deployment.
+## Important production qualifications
 
-Compose persists Identity, Projects and Orchestrator data in separate Docker volumes. Real SMS/email OTP delivery is not connected. Gateway routing and Studio frontend integration are not yet implemented; APIs are reachable directly on their local service ports.
+Green unit/API CI tests do not prove live SMS delivery, live AI provider credentials, or production data-tier readiness. Configure Kavenegar/SMTP secrets and run the live AI provider smoke script. PostgreSQL/Alembic, Redis-backed distributed throttling, object storage, asymmetric JWT/JWKS, gateway policies and Studio integration remain production work. SQLite WAL is single-instance durability, not a horizontally scalable data tier.
 
-SQLite is a single-instance development adapter. Before horizontal scaling, migrate metadata to PostgreSQL with Alembic migrations, use Redis for rate limiting/coordination, and move larger source blobs/snapshots to durable object storage. Do not expose this development stack directly to the public internet.
+Do not expose the development Compose stack directly to the public internet.

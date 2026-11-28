@@ -1,0 +1,211 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: appam-builds
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: appam-android-build-controller
+  namespace: appam-builds
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: appam-android-build-controller
+  namespace: appam-builds
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: appam-android-build-controller
+  namespace: appam-builds
+subjects:
+  - kind: ServiceAccount
+    name: appam-android-build-controller
+    namespace: appam-builds
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: appam-android-build-controller
+---
+# The worker Jobs and controller share source/artifact files through this ReadWriteMany claim.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: appam-android-build-data
+  namespace: appam-builds
+spec:
+  accessModes: ["ReadWriteMany"]
+  resources:
+    requests:
+      storage: 50Gi
+---
+# Keep SQLite on a controller-only ReadWriteOnce volume, not on the shared RWX mount.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: appam-android-build-db
+  namespace: appam-builds
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: android-build
+  namespace: appam-builds
+spec:
+  # SQLite WAL and the shared filesystem are currently a single-controller deployment.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: android-build
+  template:
+    metadata:
+      labels:
+        app: android-build
+    spec:
+      serviceAccountName: appam-android-build-controller
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: ghcr.io/itmahdik/appam-android-build-api:feat-appam-platform-foundation
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8005
+          env:
+            - name: APP_ENV
+              value: production
+            - name: PORT
+              value: "8005"
+            - name: PROJECTS_URL
+              value: http://projects.appam.svc.cluster.local:8003
+            - name: ANDROID_BUILD_DATABASE_PATH
+              value: /db/android-builds.sqlite3
+            - name: ANDROID_BUILD_DATA_DIR
+              value: /build-data
+            - name: ANDROID_BUILD_PVC_NAME
+              value: appam-android-build-data
+            - name: ANDROID_BUILD_K8S_NAMESPACE
+              value: appam-builds
+            - name: ANDROID_BUILD_WORKER_IMAGE
+              value: ghcr.io/itmahdik/appam-android-builder:feat-appam-platform-foundation
+            - name: ANDROID_BUILD_TIMEOUT_SECONDS
+              value: "1800"
+            - name: IDENTITY_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: appam-runtime-secret
+                  key: identity-jwt-secret
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: build-data
+              mountPath: /build-data
+            - name: build-db
+              mountPath: /db
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+      volumes:
+        - name: build-data
+          persistentVolumeClaim:
+            claimName: appam-android-build-data
+        - name: build-db
+          persistentVolumeClaim:
+            claimName: appam-android-build-db
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: android-build
+  namespace: appam-builds
+spec:
+  selector:
+    app: android-build
+  ports:
+    - name: http
+      port: 8005
+      targetPort: http
+  type: ClusterIP
+---
+# Build pods have no ingress. Gradle dependency resolution uses outbound HTTPS;
+# restrict that traffic at the cluster egress gateway to approved Maven/Google mirrors.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: appam-build-worker-egress
+  namespace: appam-builds
+spec:
+  podSelector:
+    matchLabels:
+      appam.io/worker: "true"
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: TCP
+          port: 443
