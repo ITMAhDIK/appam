@@ -104,7 +104,7 @@ jobs:
         run: |
           docker run -d --name appam-postgres -e POSTGRES_USER=appam_ci -e POSTGRES_PASSWORD=appam_ci_password -e POSTGRES_DB=appam_ci -p 5432:5432 postgres:16-alpine
           docker run -d --name appam-redis -p 6379:6379 redis:7-alpine
-          docker run -d --name appam-minio -e MINIO_ROOT_USER=appam-ci-access -e MINIO_ROOT_PASSWORD=appam-ci-secret-key-for-ephemeral-tests -p 9000:9000 quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z server /data --console-address ":9001"
+          docker run -d --name appam-minio -e MINIO_ROOT_USER=appam-ci-access -e MINIO_ROOT_PASSWORD=appam-ci-secret-key-for-ephemeral-tests -p 9000:9000 docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z server /data --console-address ":9001"
       - name: Install infrastructure smoke-test clients
         run: pip install -r backend/integration/requirements.txt
       - name: Test PostgreSQL transactions, Redis TTL and S3 object lifecycle
