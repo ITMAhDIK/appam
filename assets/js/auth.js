@@ -92,7 +92,7 @@
     }
   }
 
-  async function request(service, path, options = {}, allowRefresh = true) {
+  async function requestRaw(service, path, options = {}, allowRefresh = true) {
     const headers = Object.assign({ "Accept": "application/json" }, options.headers || {});
     if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
     const accessToken = sessionStorage.getItem(ACCESS_KEY);
@@ -104,15 +104,22 @@
     } catch (_) {
       throw new Error("ارتباط با API Gateway برقرار نشد. آدرس سرور و دسترسی شبکه را بررسی کن.");
     }
-    const payload = await readPayload(response);
     if (response.status === 401 && allowRefresh &&
         !(service === "identity" && String(path).includes("/auth/refresh")) &&
         sessionStorage.getItem(REFRESH_KEY)) {
       const refreshed = await refreshSession();
-      if (refreshed) return request(service, path, options, false);
+      if (refreshed) return requestRaw(service, path, options, false);
     }
-    if (!response.ok) throw errorFrom(response, payload);
-    return payload;
+    if (!response.ok) {
+      const payload = await readPayload(response.clone());
+      throw errorFrom(response, payload);
+    }
+    return response;
+  }
+
+  async function request(service, path, options = {}, allowRefresh = true) {
+    const response = await requestRaw(service, path, options, allowRefresh);
+    return readPayload(response);
   }
 
   async function logout() {
@@ -132,6 +139,7 @@
 
   window.AppamAuth = Object.freeze({
     request,
+    requestRaw,
     saveSession,
     clearSession,
     refreshSession,
