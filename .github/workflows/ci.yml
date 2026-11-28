@@ -46,6 +46,13 @@ jobs:
       - name: Run Android Build service tests
         working-directory: backend/android-build
         run: PYTHONPATH=. pytest -q
+      - name: Install Android Runtime service dependencies
+        run: pip install -r backend/android-runtime/requirements.txt
+      - name: Run Android Runtime API, ownership and touch validation tests
+        working-directory: backend/android-runtime
+        env:
+          PYTHONPATH: .
+        run: pytest -q
       - name: Install orchestrator dependencies
         run: pip install -r backend/orchestrator/requirements.txt
       - name: Run orchestrator and workspace integration tests
@@ -110,8 +117,8 @@ jobs:
         run: pytest -q
 
   android-apk-integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -126,7 +133,7 @@ jobs:
       - name: Install Android SDK platform and build tools
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
       - name: Set up Gradle 9.6.0
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -141,40 +148,68 @@ jobs:
               --variant debug
           test -s "$RUNNER_TEMP/appam-output/app-debug.apk"
           unzip -t "$RUNNER_TEMP/appam-output/app-debug.apk"
-      - name: Install Android Emulator runtime and API 35 system image
+      - name: Enable KVM access for the isolated Runtime container
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "system-images;android-35;google_apis;x86_64" "build-tools;36.0.0"
-          echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name appam-ci --package "system-images;android-35;google_apis;x86_64" --device pixel_2 --force
-      - name: Boot real Android Emulator, install APK and exercise touch input
-        timeout-minutes: 12
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          ls -l /dev/kvm
+      - name: Build the dedicated Android Runtime microservice image
+        run: docker build --pull -t appam-android-runtime:ci ./backend/android-runtime
+      - name: Start Android Runtime with the host KVM device
+        env:
+          IDENTITY_JWT_SECRET: appam-android-runtime-ci-secret-not-for-production
         run: |
-          mkdir -p "$RUNNER_TEMP/emulator-output"
-          "$ANDROID_HOME/emulator/emulator" -avd appam-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel auto -no-snapshot -wipe-data > "$RUNNER_TEMP/emulator-output/emulator.log" 2>&1 &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
-          for i in $(seq 1 120); do
-            if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then break; fi
-            sleep 2
+          mkdir -p "$RUNNER_TEMP/android-runtime-data" "$RUNNER_TEMP/emulator-output"
+          docker run -d --name appam-android-runtime-ci \
+            --device /dev/kvm:/dev/kvm \
+            --shm-size=2g \
+            -p 8008:8008 \
+            -e APP_ENV=test \
+            -e PORT=8008 \
+            -e IDENTITY_JWT_SECRET="$IDENTITY_JWT_SECRET" \
+            -e ANDROID_RUNTIME_DATA_DIR=/data \
+            -e ANDROID_RUNTIME_BOOT_TIMEOUT_SECONDS=180 \
+            -v "$RUNNER_TEMP/android-runtime-data:/data" \
+            appam-android-runtime:ci
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8008/health >/tmp/appam-runtime-health.json; then
+              cat /tmp/appam-runtime-health.json
+              grep -q '"kvm":true' /tmp/appam-runtime-health.json
+              break
+            fi
+            if [ "$attempt" -eq 90 ]; then
+              docker logs appam-android-runtime-ci
+              exit 1
+            fi
+            sleep 5
           done
-          test "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = "1"
-          APK="$RUNNER_TEMP/appam-output/app-debug.apk"
-          PACKAGE="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
-          ACTIVITY="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | sed -n "s/^launchable-activity: name='\\([^']*\\)'.*/\\1/p")"
-          test -n "$PACKAGE" && test -n "$ACTIVITY"
-          "$ANDROID_HOME/platform-tools/adb" install -r "$APK"
-          "$ANDROID_HOME/platform-tools/adb" shell am start -n "$PACKAGE/$ACTIVITY"
-          sleep 5
-          "$ANDROID_HOME/platform-tools/adb" shell input tap 540 960
-          sleep 1
-          "$ANDROID_HOME/platform-tools/adb" shell screencap -p /sdcard/appam-screen.png
-          "$ANDROID_HOME/platform-tools/adb" pull /sdcard/appam-screen.png "$RUNNER_TEMP/emulator-output/appam-screen.png"
-          test -s "$RUNNER_TEMP/emulator-output/appam-screen.png"
-          "$ANDROID_HOME/platform-tools/adb" shell pm list packages | grep -F "package:$PACKAGE"
-      - name: Upload emulator screenshot and boot diagnostics
+          grep -q '"android_emulator":true' /tmp/appam-runtime-health.json
+          grep -q '"apk_execution":true' /tmp/appam-runtime-health.json
+          grep -q '"screen_stream":true' /tmp/appam-runtime-health.json
+          grep -q '"touch_input":true' /tmp/appam-runtime-health.json
+      - name: Exercise APK install, Activity launch, live frames and touch through Runtime API
+        env:
+          IDENTITY_JWT_SECRET: appam-android-runtime-ci-secret-not-for-production
+        run: |
+          python -m pip install -r backend/android-runtime/requirements.txt
+          python scripts/android_runtime_e2e.py \
+            --apk "$RUNNER_TEMP/appam-output/app-debug.apk" \
+            --base-url http://127.0.0.1:8008 \
+            --screenshot "$RUNNER_TEMP/emulator-output/runtime-screen.jpg"
+      - name: Capture Android Runtime logs and stop the disposable emulator service
+        if: always()
+        run: |
+          docker logs appam-android-runtime-ci > "$RUNNER_TEMP/emulator-output/runtime-service.log" 2>&1 || true
+          docker rm -f appam-android-runtime-ci || true
+      - name: Upload real Android Runtime screenshot and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: appam-android-emulator-e2e
+          name: appam-android-runtime-e2e
           path: |
             ${{ runner.temp }}/emulator-output/**
           if-no-files-found: warn
