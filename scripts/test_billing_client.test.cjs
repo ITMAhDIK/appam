@@ -90,7 +90,8 @@ function runBilling({ hasSession, accessToken, restoreError = null }) {
   const window = { AppamAuth: auth };
   vm.runInNewContext(source, {
     window, document, location, URLSearchParams, Date, Number, Math,
-    Promise, Object, String, Error, JSON, clearTimeout() {}, setTimeout() { return 1; }
+    Promise, Object, String, Error, JSON, encodeURIComponent,
+    clearTimeout() {}, setTimeout() { return 1; }
   }, { filename: "assets/js/billing.js" });
   return { elements, loginLink, requests, get restoreCalls() { return restoreCalls; }, get cleared() { return cleared; } };
 }
