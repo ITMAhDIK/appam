@@ -428,3 +428,36 @@ def test_studio_conversation_history_is_private_to_project_owner(clients):
                   headers=auth()).status_code == 404
     assert oc.get(f"/v1/projects/{project_id}/conversations/{conversation_id}/messages",
                   headers=auth()).status_code == 404
+
+
+def test_studio_chat_mode_answers_and_persists_without_changing_workspace(clients, monkeypatch):
+    pc, oc = clients
+    headers = auth()
+    project_id = make_project(pc, headers)
+    seed = mock_generated_files("Demo App", "A project for testing conversational Studio mode")
+    seeded = pc.put(f"/v1/projects/{project_id}/workspace/batch", headers=headers, json={
+        "batch_id": "seed-studio-conversation-mode", "message": "seed", "files": seed})
+    assert seeded.status_code == 200
+
+    async def answer(*, project_name, message, history=None):
+        assert project_name == "Demo App"
+        assert message == "How do I add a login screen?"
+        return {"message": "Use the Identity Service for authentication.",
+                "provider_model": "test-chat-model", "usage_records": []}
+
+    monkeypatch.setattr(orchestrator, "run_conversation_agent", answer)
+    response = oc.post(f"/v1/projects/{project_id}/chat", headers=headers, json={
+        "message": "How do I add a login screen?", "mode": "chat"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["mode"] == "chat"
+    assert body["applied"] is False
+    assert body["assistant_message"] == "Use the Identity Service for authentication."
+    assert body["conversation_id"]
+    assert pc.get(f"/v1/projects/{project_id}/files", headers=headers).json()["total"] == len(seed)
+    history = oc.get(
+        f"/v1/projects/{project_id}/conversations/{body['conversation_id']}/messages",
+        headers=headers,
+    )
+    assert [item["role"] for item in history.json()["items"]] == ["user", "assistant"]
+    assert all(item["status"] == "completed" for item in history.json()["items"])
