@@ -18,8 +18,12 @@ ROUTES={
  "admin":os.getenv("ADMIN_URL","http://admin:8007")}
 APP_ENV=os.getenv("APP_ENV","development").lower()
 origins=[x.strip() for x in os.getenv("GATEWAY_ALLOWED_ORIGINS","http://localhost:8000").split(",") if x.strip()]
-if APP_ENV=="production" and (not origins or "*" in origins or any("localhost" in x or "127.0.0.1" in x for x in origins)):
- raise RuntimeError("Production Gateway requires explicit public GATEWAY_ALLOWED_ORIGINS; wildcard and localhost are forbidden.")
+if APP_ENV=="production" and (
+ not origins
+ or "*" in origins
+ or any("localhost" in x or "127.0.0.1" in x or not x.startswith("https://") for x in origins)
+):
+ raise RuntimeError("Production Gateway requires exact HTTPS GATEWAY_ALLOWED_ORIGINS; wildcard, HTTP and localhost origins are forbidden.")
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,
  allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
  allow_headers=["Authorization","Content-Type","If-None-Match"])
