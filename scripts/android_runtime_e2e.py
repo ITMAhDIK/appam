@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Real APK -> dedicated Runtime Service -> booted AVD -> stream -> touch E2E."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import time
+from pathlib import Path
+
+import httpx
+import jwt
+import websockets
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apk", required=True)
+    parser.add_argument("--base-url", default="http://127.0.0.1:8008")
+    parser.add_argument("--screenshot", required=True)
+    args = parser.parse_args()
+
+    apk = Path(args.apk)
+    if not apk.is_file() or apk.stat().st_size < 4:
+        raise SystemExit("A non-empty APK file is required.")
+    secret = os.environ["IDENTITY_JWT_SECRET"]
+    token = jwt.encode(
+        {"sub": "ci-runtime-owner", "iss": "appam-identity", "iat": int(time.time()),
+         "exp": int(time.time()) + 3600, "type": "access", "roles": ["user"]},
+        secret, algorithm="HS256",
+    )
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/vnd.android.package-archive",
+        "X-Appam-Project-Id": "ci-runtime-project",
+        "X-Appam-Build-Id": "ci-runtime-build",
+    }
+    timeout = httpx.Timeout(30.0, connect=10.0)
+    async with httpx.AsyncClient(base_url=args.base_url, timeout=timeout) as client:
+        capabilities = (await client.get("/v1/runtime/capabilities")).json()
+        required = ("kvm", "android_emulator", "apk_execution", "screen_stream", "touch_input")
+        missing = [key for key in required if capabilities.get(key) is not True]
+        if missing:
+            raise RuntimeError(f"Runtime capabilities are not active: {missing}; {capabilities}")
+        response = await client.post(
+            "/v1/runtime/sessions", headers=headers, content=apk.read_bytes()
+        )
+        response.raise_for_status()
+        session = response.json()["session"]
+        session_id = session["id"]
+        print(f"RUNTIME_SESSION_CREATED id={session_id} package={session['package_name']}")
+        try:
+            deadline = time.monotonic() + 240
+            while time.monotonic() < deadline:
+                status = (await client.get(
+                    f"/v1/runtime/sessions/{session_id}", headers={"Authorization": headers["Authorization"]}
+                )).json()["session"]
+                if status["status"] == "running":
+                    break
+                if status["status"] in ("failed", "interrupted", "stopped"):
+                    raise RuntimeError(f"Runtime session failed: {status}")
+                await asyncio.sleep(2)
+            else:
+                raise TimeoutError("Runtime session did not reach running state.")
+            stream_url = args.base_url.replace("http://", "ws://").replace("https://", "wss://")
+            stream_url += f"/v1/runtime/sessions/{session_id}/stream?access_token={token}"
+            async with websockets.connect(stream_url, max_size=8 * 1024 * 1024, open_timeout=20) as socket:
+                frame = None
+                for _ in range(20):
+                    message = await asyncio.wait_for(socket.recv(), timeout=30)
+                    if isinstance(message, bytes):
+                        frame = message
+                        break
+                if not frame or not frame.startswith(b"\xff\xd8"):
+                    raise RuntimeError("Runtime did not stream a valid JPEG screen frame.")
+                Path(args.screenshot).parent.mkdir(parents=True, exist_ok=True)
+                Path(args.screenshot).write_bytes(frame)
+                await socket.send(json.dumps({"type": "tap", "x": 0.5, "y": 0.55}))
+                ack = await asyncio.wait_for(socket.recv(), timeout=15)
+                if isinstance(ack, bytes):
+                    ack = await asyncio.wait_for(socket.recv(), timeout=15)
+                payload = json.loads(ack)
+                if payload.get("type") != "input_ack" or payload.get("action") != "tap":
+                    raise RuntimeError(f"Touch input was not acknowledged: {payload}")
+                await socket.send(json.dumps({
+                    "type": "swipe", "x1": 0.5, "y1": 0.75,
+                    "x2": 0.5, "y2": 0.3, "duration_ms": 350,
+                }))
+                swipe = await asyncio.wait_for(socket.recv(), timeout=15)
+                while isinstance(swipe, bytes):
+                    swipe = await asyncio.wait_for(socket.recv(), timeout=15)
+                swipe_payload = json.loads(swipe)
+                if swipe_payload.get("type") != "input_ack" or swipe_payload.get("action") != "swipe":
+                    raise RuntimeError(f"Touch swipe was not acknowledged: {swipe_payload}")
+            print("RUNTIME_E2E_SUCCESS apk_installed=1 activity_started=1 screenshot=1 tap=1 swipe=1")
+        finally:
+            await client.delete(
+                f"/v1/runtime/sessions/{session_id}",
+                headers={"Authorization": headers["Authorization"]},
+            )
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
