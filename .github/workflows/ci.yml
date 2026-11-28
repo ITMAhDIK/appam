@@ -62,6 +62,8 @@ jobs:
         run: pytest -q
       - name: Validate Android Runtime Kubernetes and Compose manifests
         run: python scripts/validate_android_runtime_manifest.py
+      - name: Validate Android Runtime production delivery and local software mode
+        run: python scripts/validate_android_runtime_delivery.py
       - name: Install orchestrator dependencies
         run: pip install -r backend/orchestrator/requirements.txt
       - name: Run orchestrator and workspace integration tests
