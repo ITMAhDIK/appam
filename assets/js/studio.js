@@ -189,6 +189,23 @@
   clearTimeout(authTimer);
   logs("Live Android Emulator screen stream connected.","log-success");
  }
+ async function resumeRuntimeSession(){
+  if(!projectId)return false;
+  const result=await serviceApi("runtime","v1/runtime/sessions");
+  const items=Array.isArray(result&&result.items)?result.items:[];
+  const candidate=items.find(item=>item.project_id===projectId&&
+   (item.status==="running"||item.status==="starting"));
+  if(!candidate)return false;
+  const available=await checkEmulatorCapabilities();
+  if(!available)return false;
+  runtimeSession=candidate;
+  if(candidate.status==="starting")runtimeSession=await waitForRuntimeSession(candidate.id);
+  await connectRuntimeStream(runtimeSession.id);
+  setRuntimeMode("emulator");
+  setPreviewStatus("Emulator واقعی · اتصال بازیابی شد",true);
+  logs("Reconnected to the existing Android Runtime session · "+runtimeSession.id,"log-success");
+  return true;
+ }
  async function stopRuntimeSession(){
   const session=runtimeSession;
   runtimeSession=null;
@@ -518,7 +535,9 @@
    await Promise.all([loadWorkspaceFiles(),loadConversationHistory()]);
    const account=window.AppamAuth.getUser();
    $(".user-avatar").textContent=account&&account.contact?account.contact.slice(0,1).toUpperCase():"م";
-   connectPreview();
+   await connectPreview();
+   try{await resumeRuntimeSession();}
+   catch(runtimeError){runtimeSession=null;logs("Could not resume previous Android session: "+runtimeError.message,"log-warn");}
   }catch(error){
    logs("Studio initialization failed: "+error.message,"log-warn");
    toast("بارگذاری Studio ناموفق بود: "+error.message);
