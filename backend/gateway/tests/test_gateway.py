@@ -166,3 +166,25 @@ def test_android_runtime_routes_are_narrowly_allowlisted_for_http_and_websocket(
     assert gateway.route_allowed("runtime", "v1/runtime/sessions/session-123/stream", "GET") is False
     assert gateway.route_allowed("runtime", "v1/runtime/sessions/../other", "GET") is False
     assert gateway.route_allowed("runtime", "internal/debug", "GET") is False
+
+
+def test_runtime_apk_upload_forwards_owner_context_and_package_content_type(monkeypatch):
+    monkeypatch.setattr(gateway.httpx, "AsyncClient", FakeAsyncClient)
+    FakeAsyncClient.requests = []
+    client = TestClient(gateway.app)
+    response = client.post(
+        "/api/runtime/v1/runtime/sessions",
+        content=b"PK\x03\x04",
+        headers={
+            "Authorization": "Bearer runtime-access-token",
+            "Content-Type": "application/vnd.android.package-archive",
+            "X-Appam-Project-Id": "project-123",
+            "X-Appam-Build-Id": "build-123",
+        },
+    )
+    assert response.status_code == 200
+    request = FakeAsyncClient.requests[-1]
+    assert request.url.endswith("/v1/runtime/sessions")
+    assert request.kwargs["headers"]["x-appam-project-id"] == "project-123"
+    assert request.kwargs["headers"]["x-appam-build-id"] == "build-123"
+    assert request.kwargs["headers"]["content-type"] == "application/vnd.android.package-archive"
