@@ -297,35 +297,42 @@ def test_software_acceleration_remains_disabled_without_explicit_opt_in(monkeypa
     assert capabilities["status"] == "unavailable"
     assert capabilities["android_emulator"] is False
 
-def test_emulator_command_enables_tcg_only_for_software_mode(monkeypatch, tmp_path):
-    import asyncio
-    from types import SimpleNamespace
+def test_emulator_environment_enables_tcg_only_for_software_mode(monkeypatch, tmp_path):
+    monkeypatch.setattr(runtime, "AVD_HOME", tmp_path / "avd")
+    monkeypatch.setenv("ANDROID_I_WANT_MY_TCG", "stale-host-value")
 
-    monkeypatch.setattr(runtime, "resolve_acceleration", lambda: ("software", "slow development mode"))
-    monkeypatch.setattr(runtime, "create_avd", lambda _name: asyncio.sleep(0))
-def test_emulator_environment_enables_tcg_only_for_software_mode(monkeypatch):
+    software_env = runtime.emulator_environment("software")
+    assert software_env["ANDROID_AVD_HOME"] == str(tmp_path / "avd")
+    assert software_env["ANDROID_I_WANT_MY_TCG"] == "yes"
+
+    kvm_env = runtime.emulator_environment("kvm")
+    assert "ANDROID_I_WANT_MY_TCG" not in kvm_env
+    assert runtime.os.environ["ANDROID_I_WANT_MY_TCG"] == "stale-host-value"
+
+
+def test_emulator_environment_rejects_unknown_acceleration_mode():
+    try:
+        runtime.emulator_environment("tcg-ish")
+    except ValueError as error:
+        assert "Unsupported" in str(error)
+    else:
+        raise AssertionError("An unknown Android Emulator acceleration mode was accepted.")
+
+
+def test_development_software_mode_health_is_ready_without_claiming_hardware_kvm(tmp_path, monkeypatch):
+    c = client(tmp_path, monkeypatch)
     monkeypatch.setattr(runtime, "APP_ENV", "development")
     monkeypatch.setattr(runtime, "ACCELERATOR_MODE", "software")
     monkeypatch.setattr(runtime, "ALLOW_SOFTWARE_ACCELERATION", True)
-    monkeypatch.setattr(runtime, "android_sdk_preflight", lambda: (True, "ready"))
-    monkeypatch.setattr(runtime, "detect_kvm", lambda: (False, "no kvm"))
-    mode, _ = runtime.resolve_acceleration()
-    assert mode == "software"
-    env = {**runtime.os.environ, "ANDROID_AVD_HOME": str(runtime.AVD_HOME)}
-    if mode == "software":
-        env["ANDROID_I_WANT_MY_TCG"] = "yes"
-    assert env["ANDROID_I_WANT_MY_TCG"] == "yes"
+    monkeypatch.setattr(runtime, "android_sdk_preflight", lambda: (True, "Android SDK ready."))
+    monkeypatch.setattr(runtime, "detect_kvm", lambda: (False, "KVM is not mounted."))
 
-
-def test_emulator_environment_does_not_leak_tcg_opt_in_into_kvm_mode(monkeypatch):
-    monkeypatch.setattr(runtime, "APP_ENV", "production")
-    monkeypatch.setattr(runtime, "ACCELERATOR_MODE", "kvm")
-    monkeypatch.setattr(runtime, "detect_kvm", lambda: (True, "KVM ready"))
-    mode, _ = runtime.resolve_acceleration()
-    assert mode == "kvm"
-    env = {"ANDROID_I_WANT_MY_TCG": "yes"}
-    if mode != "software":
-        env.pop("ANDROID_I_WANT_MY_TCG", None)
-    assert "ANDROID_I_WANT_MY_TCG" not in env
-
-
+    response = c.get("/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["kvm"] is False
+    assert body["hardware_acceleration"] is False
+    assert body["acceleration_mode"] == "software"
+    assert body["android_emulator"] is True
+    c.close()
