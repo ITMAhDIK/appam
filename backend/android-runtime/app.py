@@ -222,6 +222,7 @@ def runtime_capabilities() -> dict:
         "touch_input": ready,
         "adb": ADB_BIN.is_file(),
         "max_active_sessions": MAX_ACTIVE_SESSIONS,
+        "boot_timeout_seconds": BOOT_TIMEOUT_SECONDS,
         "message": detail,
     }
 
