@@ -336,8 +336,17 @@ def health():
         "status": "ok" if ready else "degraded",
         "version": SERVICE_VERSION,
         "executor": "kubernetes" if ready else "not_configured",
+        "message": "" if ready else executor.readiness_error,
         "worker_image": os.getenv("ANDROID_BUILD_WORKER_IMAGE", "ghcr.io/itmahdik/appam-android-builder:feat-appam-platform-foundation"),
     }
+
+
+@app.get("/health/live")
+def liveness():
+    # Storage and Kubernetes readiness must not trigger a controller restart loop.
+    with db() as conn:
+        conn.execute("SELECT 1")
+    return {"service": "android-build", "status": "alive", "version": SERVICE_VERSION}
 
 
 def refresh_active_builds(owner_id: str) -> None:

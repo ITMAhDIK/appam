@@ -18,6 +18,11 @@ class KubernetesBuildExecutor:
         self.batch_api = batch_api
         self.core_api = core_api
         self._configuration_error = None
+        self._readiness_error = "Kubernetes executor has not completed its readiness checks."
+
+    @property
+    def readiness_error(self) -> str:
+        return self._readiness_error
 
     @property
     def namespace(self) -> str:
@@ -64,10 +69,43 @@ class KubernetesBuildExecutor:
             ) from exc
 
     def is_configured(self) -> bool:
+        """Verify actual worker prerequisites rather than non-empty env values."""
         try:
             self._load_clients()
-            return bool(self.pvc_name and self.worker_image)
-        except ExecutorNotConfigured:
+            if not self.pvc_name or not self.worker_image:
+                self._readiness_error = (
+                    "ANDROID_BUILD_PVC_NAME and ANDROID_BUILD_WORKER_IMAGE are required."
+                )
+                return False
+            claim = self.core_api.read_namespaced_persistent_volume_claim(
+                name=self.pvc_name,
+                namespace=self.namespace,
+            )
+            phase = getattr(getattr(claim, "status", None), "phase", None)
+            if phase != "Bound":
+                self._readiness_error = (
+                    f"Build data PVC is not Bound (current phase: {phase or 'unknown'})."
+                )
+                return False
+            access_modes = set(getattr(getattr(claim, "spec", None), "access_modes", None) or [])
+            if "ReadWriteMany" not in access_modes:
+                self._readiness_error = (
+                    "Build data PVC must support ReadWriteMany for the API and isolated workers."
+                )
+                return False
+            if self.image_pull_secret:
+                self.core_api.read_namespaced_secret(
+                    name=self.image_pull_secret,
+                    namespace=self.namespace,
+                )
+            self._readiness_error = ""
+            self._configuration_error = None
+            return True
+        except Exception as exc:
+            self._readiness_error = (
+                "Kubernetes cannot verify the Build data PVC or worker image-pull secret."
+            )
+            self._configuration_error = exc
             return False
 
     def build_job(self, build_id: str, variant: str) -> Any:

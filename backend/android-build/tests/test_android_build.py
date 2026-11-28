@@ -280,3 +280,86 @@ def test_build_identifier_validation_rejects_path_like_ids(client):
     })
     assert response.status_code == 422
     assert executor.submitted == []
+
+
+def test_executor_readiness_requires_a_bound_readwrite_many_pvc(monkeypatch):
+    monkeypatch.setenv("ANDROID_BUILD_PVC_NAME", "appam-android-build-data")
+    monkeypatch.setenv("ANDROID_BUILD_WORKER_IMAGE", "registry.example/appam-builder:test")
+    monkeypatch.delenv("ANDROID_BUILD_IMAGE_PULL_SECRET", raising=False)
+
+    class Core:
+        def __init__(self, phase="Bound", access_modes=None, error=None):
+            self.phase = phase
+            self.access_modes = access_modes or ["ReadWriteMany"]
+            self.error = error
+
+        def read_namespaced_persistent_volume_claim(self, name, namespace):
+            assert name == "appam-android-build-data"
+            assert namespace == "appam-builds"
+            if self.error:
+                raise self.error
+            return SimpleNamespace(
+                status=SimpleNamespace(phase=self.phase),
+                spec=SimpleNamespace(access_modes=self.access_modes),
+            )
+
+    ready = KubernetesBuildExecutor(batch_api=object(), core_api=Core())
+    assert ready.is_configured() is True
+    assert ready.readiness_error == ""
+
+    pending = KubernetesBuildExecutor(
+        batch_api=object(), core_api=Core(phase="Pending")
+    )
+    assert pending.is_configured() is False
+    assert "not Bound" in pending.readiness_error
+
+    rwo_only = KubernetesBuildExecutor(
+        batch_api=object(), core_api=Core(access_modes=["ReadWriteOnce"])
+    )
+    assert rwo_only.is_configured() is False
+    assert "ReadWriteMany" in rwo_only.readiness_error
+
+    denied = KubernetesBuildExecutor(
+        batch_api=object(), core_api=Core(error=PermissionError("forbidden"))
+    )
+    assert denied.is_configured() is False
+    assert "cannot verify" in denied.readiness_error
+
+
+def test_executor_readiness_verifies_configured_image_pull_secret(monkeypatch):
+    monkeypatch.setenv("ANDROID_BUILD_PVC_NAME", "appam-android-build-data")
+    monkeypatch.setenv("ANDROID_BUILD_WORKER_IMAGE", "registry.example/appam-builder:test")
+    monkeypatch.setenv("ANDROID_BUILD_IMAGE_PULL_SECRET", "appam-ghcr-pull")
+
+    class Core:
+        def __init__(self, secret_exists=True):
+            self.secret_exists = secret_exists
+
+        def read_namespaced_persistent_volume_claim(self, name, namespace):
+            return SimpleNamespace(
+                status=SimpleNamespace(phase="Bound"),
+                spec=SimpleNamespace(access_modes=["ReadWriteMany"]),
+            )
+
+        def read_namespaced_secret(self, name, namespace):
+            assert name == "appam-ghcr-pull"
+            assert namespace == "appam-builds"
+            if not self.secret_exists:
+                raise RuntimeError("secret not found")
+            return SimpleNamespace(metadata=SimpleNamespace(name=name))
+
+    ready = KubernetesBuildExecutor(batch_api=object(), core_api=Core())
+    assert ready.is_configured() is True
+
+    missing = KubernetesBuildExecutor(
+        batch_api=object(), core_api=Core(secret_exists=False)
+    )
+    assert missing.is_configured() is False
+    assert "cannot verify" in missing.readiness_error
+
+
+def test_build_service_liveness_does_not_depend_on_worker_readiness(client):
+    c, _ = client
+    response = c.get("/health/live")
+    assert response.status_code == 200
+    assert response.json()["status"] == "alive"
