@@ -2,8 +2,6 @@
   "use strict";
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
-  let accessToken = sessionStorage.getItem("appam.adminAccessToken") ||
-    (window.AppamAuth&&window.AppamAuth.getAccessToken()) || sessionStorage.getItem("appam.accessToken") || "";
   let currentTab = "overview";
   const esc = value => String(value == null ? "" : value).replace(/[&<>"']/g, c =>
     ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -16,11 +14,37 @@
     el.style.borderColor=bad?"#8d4149":"#286f5d";
     window.setTimeout(()=>el.classList.add("hidden"),5000);
   }
+  function showAuthGate(text) {
+    $("#adminApp").classList.add("hidden");
+    $("#authGate").classList.remove("hidden");
+    const gateMessage = $("#gateMessage");
+    if (gateMessage && text) gateMessage.textContent = text;
+  }
+
   async function api(path, options={}) {
+    const auth = window.AppamAuth;
+    if (!auth) throw new Error("Identity auth client is unavailable.");
+    if (!auth.hasSession() || !auth.getAccessToken()) {
+      const error = new Error("ابتدا با حساب مدیر وارد Appam شو.");
+      error.status = 401;
+      showAuthGate(error.message);
+      throw error;
+    }
     const headers=Object.assign({},options.headers||{});
-    if(options.body) headers["Content-Type"]="application/json";
-    if(!window.AppamAuth)throw new Error("Auth client is unavailable.");
-    return window.AppamAuth.request("admin",path,Object.assign({},options,{headers}));
+    if(options.body && !headers["Content-Type"]) headers["Content-Type"]="application/json";
+    try {
+      // The shared client attaches the current Identity Bearer token and
+      // rotates expired access tokens through Identity before retrying.
+      return await auth.request("admin",path,Object.assign({},options,{headers}));
+    } catch(error) {
+      if (error.status === 401) {
+        auth.clearSession();
+        showAuthGate("نشست ورود معتبر نیست یا منقضی شده است. دوباره وارد حساب مدیر شو.");
+      } else if (error.status === 403) {
+        showAuthGate("این حساب مجوز مدیر ندارد. با حساب دارای نقش Admin وارد شو.");
+      }
+      throw error;
+    }
   }
   function stat(label,value) {
     return '<div class="stat-card"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>';
@@ -124,23 +148,50 @@
     ).join("")||'<tr><td colspan="5">رویدادی ثبت نشده است.</td></tr>';
   }
 
-  $("#connectBtn").addEventListener("click",async()=>{
-    accessToken=$("#accessToken").value.trim().replace(/^Bearer\s+/i,"");
-    if(!accessToken){message("توکن دسترسی را وارد کن.",true);return;}
-    const previousToken=sessionStorage.getItem("appam.accessToken")||"";
-    sessionStorage.setItem("appam.accessToken",accessToken);
+  async function connectAdmin() {
+    const button = $("#connectBtn");
+    button.disabled = true;
     try {
-      await api("/v1/overview");
-      sessionStorage.setItem("appam.adminAccessToken",accessToken);
-      $("#authGate").classList.add("hidden");$("#adminApp").classList.remove("hidden");
-      message("دسترسی مدیر تأیید شد.");showTab("overview");
-    } catch(error) {
-      accessToken="";
-      if(previousToken)sessionStorage.setItem("appam.accessToken",previousToken);
-      else sessionStorage.removeItem("appam.accessToken");
-      message(error.message,true);
+      const auth = window.AppamAuth;
+      if (!auth || !auth.hasSession()) {
+        showAuthGate("برای ادامه، با حساب دارای نقش مدیر وارد Appam شو.");
+        return;
+      }
+
+      // Restore the shared Identity session first. This calls /auth/me and
+      // transparently rotates the access token when the refresh token is valid.
+      const user = await auth.restoreSession();
+      if (!user) {
+        showAuthGate("نشست Identity پیدا نشد. ابتدا با حساب مدیر وارد شو.");
+        return;
+      }
+      if (!Array.isArray(user.roles) || !user.roles.includes("admin")) {
+        showAuthGate("حساب فعلی نقش Admin ندارد. با حساب مدیر وارد شو.");
+        return;
+      }
+
+      // Verify that the independent Admin service is reachable through
+      // Gateway and accepts this signed Identity access token.
+      await api("/v1/models");
+      $("#authGate").classList.add("hidden");
+      $("#adminApp").classList.remove("hidden");
+      const identityLabel = $("#adminIdentity");
+      if (identityLabel) identityLabel.textContent = user.contact || user.id || "Administrator";
+      message("اتصال به Admin Backend برقرار شد و نقش مدیر تأیید شد.");
+      showTab("overview");
+    } catch (error) {
+      const detail = error && error.status === 403
+        ? "این حساب مجوز مدیر ندارد. با حساب دارای نقش Admin وارد شو."
+        : error && error.status === 401
+          ? "نشست ورود معتبر نیست. دوباره وارد حساب مدیر شو."
+          : "اتصال به Admin Backend از طریق Gateway ناموفق بود: " + (error.message || "خطای ناشناخته");
+      showAuthGate(detail);
+    } finally {
+      button.disabled = false;
     }
-  });
+  }
+
+  $("#connectBtn").addEventListener("click", connectAdmin);
   $("#refreshBtn").addEventListener("click",()=>load(currentTab)
     .then(()=>message("اطلاعات به‌روزرسانی شد.")).catch(e=>message(e.message,true)));
   $$("#adminNav button").forEach(button=>button.addEventListener("click",()=>showTab(button.dataset.tab)));
@@ -192,11 +243,8 @@
       message("تعرفه به‌روزرسانی شد.");await loadPricing();
     } catch(error) { message(error.message,true); }
   });
-  if(accessToken) {
-    $("#accessToken").value=accessToken;
-    $("#authGate").classList.add("hidden");$("#adminApp").classList.remove("hidden");
-    showTab("overview").catch(error=>{sessionStorage.removeItem("appam.adminAccessToken");
-      accessToken="";$("#adminApp").classList.add("hidden");$("#authGate").classList.remove("hidden");
-      message(error.message,true);});
-  }
+  // Never trust a manually pasted token or a stale admin-only cache.
+  // Restore the shared Identity session and verify the Admin Backend before
+  // rendering any privileged dashboard data.
+  connectAdmin();
 })();
