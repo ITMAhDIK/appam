@@ -2,7 +2,7 @@ name: Deploy Appam frontend to GitHub Pages
 
 on:
   push:
-    branches: [main, feat/appam-platform-foundation]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,7 @@ jobs:
         with:
           path: .
   deploy:
+    if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
