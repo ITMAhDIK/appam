@@ -40,6 +40,8 @@ jobs:
         run: node --test scripts/test_auth_client.test.cjs
       - name: Test Billing browser session validation and Gateway-only requests
         run: node --test scripts/test_billing_client.test.cjs
+      - name: Test Admin Identity session, role gate and Gateway Backend connection
+        run: node --test scripts/test_admin_client.test.cjs
       - name: Compile Python service modules
         run: python -m compileall -q backend
       - name: Install identity dependencies
@@ -107,9 +109,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install Admin service dependencies
-        run: pip install -r backend/admin/requirements.txt
-      - name: Run Admin API, security, model-routing and usage tests
+      - name: Install Identity, Gateway and Admin dependencies for real admin-token integration tests
+        run: pip install -r backend/identity/requirements.txt -r backend/gateway/requirements.txt -r backend/admin/requirements.txt
+      - name: Run Admin API, security, model-routing, usage and Identity-Gateway integration tests
         working-directory: backend/admin
         env:
           PYTHONPATH: .
