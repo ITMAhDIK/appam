@@ -28,3 +28,8 @@ jobs:
       - name: Run identity unit and integration tests
         working-directory: backend/identity
         run: PYTHONPATH=. pytest -q
+      - name: Install projects dependencies
+        run: pip install -r backend/projects/requirements.txt
+      - name: Run projects unit and integration tests
+        working-directory: backend/projects
+        run: PYTHONPATH=. pytest -q

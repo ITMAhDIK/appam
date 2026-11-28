@@ -28,7 +28,17 @@ services:
   projects:
     build: ./projects
     ports: ["8003:8003"]
-    environment: { PORT: "8003" }
+    environment:
+      PORT: "8003"
+      APP_ENV: ${APP_ENV:-development}
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      PROJECTS_DATABASE_PATH: /data/projects.sqlite3
+      PROJECTS_MAX_FILE_BYTES: ${PROJECTS_MAX_FILE_BYTES:-1048576}
+      PROJECTS_MAX_SNAPSHOT_BYTES: ${PROJECTS_MAX_SNAPSHOT_BYTES:-10485760}
+      PROJECTS_MAX_FILES: ${PROJECTS_MAX_FILES:-500}
+    volumes:
+      - projects_data:/data
+    depends_on: [identity]
   billing:
     build: ./billing
     ports: ["8004:8004"]
@@ -40,3 +50,4 @@ services:
 
 volumes:
   identity_data:
+  projects_data:
