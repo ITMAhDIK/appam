@@ -176,6 +176,25 @@ def test_missing_managed_provider_fails_closed_without_persisting_plan(clients,m
     assert pc.get(f"/v1/projects/{pid}/files",headers=headers).json()["total"]==0
 
 
+
+def test_incomplete_ai_plan_returns_502_and_is_never_persisted(clients, monkeypatch):
+    pc, oc = clients
+    headers = auth()
+    pid = make_project(pc, headers)
+
+    async def invalid_plan(**kwargs):
+        raise orchestrator.AgentOutputError("Product Agent plan is incomplete; missing: mvp_features")
+
+    monkeypatch.setattr(orchestrator, "run_agent_pipeline", invalid_plan)
+    response = oc.post("/v1/plans", headers=headers, json={
+        "project_id": pid,
+        "idea": "A family budgeting application with expense tracking and reports",
+    })
+    assert response.status_code == 502
+    assert "plan is incomplete" in response.json()["detail"]
+    assert oc.get("/v1/plans", headers=headers).json()["total"] == 0
+    assert pc.get(f"/v1/projects/{pid}/files", headers=headers).json()["total"] == 0
+
 def test_failed_revision_generation_restores_previous_approval_state(clients,monkeypatch):
     pc,oc=clients; headers=auth(); pid=make_project(pc,headers)
     plan=oc.post("/v1/plans",headers=headers,json={"project_id":pid,
