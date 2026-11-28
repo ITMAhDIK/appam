@@ -64,6 +64,8 @@ jobs:
         run: python scripts/validate_android_runtime_manifest.py
       - name: Validate Android Runtime production delivery and local software mode
         run: python scripts/validate_android_runtime_delivery.py
+      - name: Validate KVM node preparation shell script syntax
+        run: bash -n scripts/prepare_android_kvm_node.sh
       - name: Install orchestrator dependencies
         run: pip install -r backend/orchestrator/requirements.txt
       - name: Run orchestrator and workspace integration tests
