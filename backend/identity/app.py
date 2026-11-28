@@ -291,13 +291,18 @@ def verify_contact(payload: VerifyRequest):
         if not hmac.compare_digest(expected, challenge["code_hash"]):
             conn.execute("UPDATE verification_challenges SET attempts=attempts+1 WHERE id=?",
                          (payload.challenge_id,))
-            raise HTTPException(status_code=400, detail="Incorrect verification code.")
-        conn.execute("UPDATE verification_challenges SET consumed_at=? WHERE id=?",
-                     (now_ts(), payload.challenge_id))
-        conn.execute("UPDATE users SET is_verified=1,updated_at=? WHERE id=?",
-                     (now_ts(), challenge["user_id"]))
-        user = conn.execute("SELECT * FROM users WHERE id=?", (challenge["user_id"],)).fetchone()
-        return {"verified": True, **auth_response(conn, user)}
+            verification_failed = True
+        else:
+            verification_failed = False
+            conn.execute("UPDATE verification_challenges SET consumed_at=? WHERE id=?",
+                         (now_ts(), payload.challenge_id))
+            conn.execute("UPDATE users SET is_verified=1,updated_at=? WHERE id=?",
+                         (now_ts(), challenge["user_id"]))
+            user = conn.execute("SELECT * FROM users WHERE id=?", (challenge["user_id"],)).fetchone()
+            response = {"verified": True, **auth_response(conn, user)}
+    if verification_failed:
+        raise HTTPException(status_code=400, detail="Incorrect verification code.")
+    return response
 
 
 @app.post("/v1/auth/login")
@@ -313,15 +318,30 @@ def login(payload: LoginRequest, request: Request):
             (contact, cutoff),
         ).fetchone()["n"]
         if failures >= MAX_LOGIN_FAILURES:
-            raise HTTPException(status_code=429, detail="Too many login attempts. Try again later.")
-        user = conn.execute("SELECT * FROM users WHERE contact=?", (contact,)).fetchone()
-        valid = bool(user and password_hash.verify(payload.password, user["password_hash"]))
-        record_login_attempt(conn, contact, valid)
-        if not valid or not user or not user["is_active"]:
-            raise HTTPException(status_code=401, detail="Invalid contact or password.")
-        if not user["is_verified"]:
-            raise HTTPException(status_code=403, detail="Verify your contact before signing in.")
-        return auth_response(conn, user)
+            too_many_attempts = True
+            login_error = None
+            response = None
+        else:
+            too_many_attempts = False
+            user = conn.execute("SELECT * FROM users WHERE contact=?", (contact,)).fetchone()
+            valid = bool(user and password_hash.verify(payload.password, user["password_hash"]))
+            record_login_attempt(conn, contact, valid)
+            if not valid or not user or not user["is_active"]:
+                login_error = "invalid"
+                response = None
+            elif not user["is_verified"]:
+                login_error = "unverified"
+                response = None
+            else:
+                login_error = None
+                response = auth_response(conn, user)
+    if too_many_attempts:
+        raise HTTPException(status_code=429, detail="Too many login attempts. Try again later.")
+    if login_error == "invalid":
+        raise HTTPException(status_code=401, detail="Invalid contact or password.")
+    if login_error == "unverified":
+        raise HTTPException(status_code=403, detail="Verify your contact before signing in.")
+    return response
 
 
 @app.post("/v1/auth/refresh")
