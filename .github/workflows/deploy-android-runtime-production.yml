@@ -99,7 +99,14 @@ jobs:
           fi
           echo "Eligible KVM node(s):"
           printf '%s\n' "$KVM_NODES"
+          DEFAULT_STORAGE_CLASSES="$(kubectl get storageclass -o go-template='{{range .items}}{{if eq (index .metadata.annotations "storageclass.kubernetes.io/is-default-class") "true"}}{{.metadata.name}}{{"\\n"}}{{end}}{{end}}')"
+          if [ -z "$DEFAULT_STORAGE_CLASSES" ]; then
+            echo "No default StorageClass is configured for the Android Runtime PVC."
+            exit 1
+          fi
+          echo "Default StorageClass: $DEFAULT_STORAGE_CLASSES"
           kubectl get service android-build -n appam-builds
+          kubectl get deployment android-build -n appam-builds
           kubectl get deployment "$GATEWAY_DEPLOYMENT" -n "$GATEWAY_NAMESPACE"
 
       - name: Apply Runtime namespace, Identity secret and GHCR pull secret
