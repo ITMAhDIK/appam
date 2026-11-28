@@ -69,26 +69,51 @@ def resend_verification(payload: ResendVerification):
 
 @router.post("/v1/auth/password-reset/request",status_code=202)
 def request_reset(payload: ResetRequest):
-    try: kind,contact=normalize(payload.phone_or_email)
-    except ValueError: return {"accepted":True}
-    conn=connect()
+    """Enumeration-safe password reset: all outcomes share the same public response shape."""
+    generic = {"accepted": True, "challenge_id": str(uuid.uuid4()), "expires_in": TTL}
     try:
-        user=conn.execute("SELECT id FROM users WHERE contact=? AND is_active=1 AND is_verified=1" + (" FOR UPDATE" if conn.is_postgres else ""),(contact,)).fetchone()
-        if not user: return {"accepted":True,"challenge_id":str(uuid.uuid4()),"expires_in":TTL}
-        now=int(time.time())
-        last=conn.execute("SELECT created_at FROM password_reset_challenges WHERE user_id=? ORDER BY created_at DESC LIMIT 1",(user["id"],)).fetchone()
-        if last and now-last["created_at"]<COOLDOWN: return {"accepted":True}
-        code=f"{secrets.randbelow(1000000):06d}"; cid=str(uuid.uuid4())
-        conn.execute("INSERT INTO password_reset_challenges(id,user_id,code_hash,expires_at,created_at) VALUES(?,?,?,?,?)",
-                     (cid,user["id"],code_hash(cid,code),now+TTL,now))
-        conn.commit()
-    finally: conn.close()
-    try: deliver_otp(kind=kind,destination=contact,code=code,purpose="password reset")
-    except Exception as exc: raise HTTPException(503,"Password reset delivery is temporarily unavailable.") from exc
-    result={"accepted":True,"challenge_id":cid,"expires_in":TTL}
-    if os.getenv("APP_ENV","development").lower()!="production":
-        result.update({"development_challenge_id":cid,"development_verification_code":code})
+        kind, contact = normalize(payload.phone_or_email)
+    except ValueError:
+        return generic
+
+    conn = connect()
+    try:
+        user = conn.execute(
+            "SELECT id FROM users WHERE contact=? AND is_active=1 AND is_verified=1"
+            + (" FOR UPDATE" if conn.is_postgres else ""),
+            (contact,),
+        ).fetchone()
+        if not user:
+            return generic
+
+        now = int(time.time())
+        last = conn.execute(
+            "SELECT created_at FROM password_reset_challenges WHERE user_id=? ORDER BY created_at DESC LIMIT 1",
+            (user["id"],),
+        ).fetchone()
+        if last and now - last["created_at"] < COOLDOWN:
+            return generic
+
+        code = f"{secrets.randbelow(1000000):06d}"
+        challenge_id = str(uuid.uuid4())
+        conn.execute(
+            "INSERT INTO password_reset_challenges(id,user_id,code_hash,expires_at,created_at) VALUES(?,?,?,?,?)",
+            (challenge_id, user["id"], code_hash(challenge_id, code), now + TTL, now),
+        )
+    finally:
+        conn.close()
+
+    try:
+        deliver_otp(kind=kind, destination=contact, code=code, purpose="password reset")
+    except Exception:
+        # Do not turn provider outages into an account-existence oracle.
+        return generic
+
+    result = {"accepted": True, "challenge_id": challenge_id, "expires_in": TTL}
+    if os.getenv("APP_ENV", "development").lower() != "production":
+        result["development_verification_code"] = code
     return result
+
 
 @router.post("/v1/auth/password-reset/confirm")
 def confirm_reset(payload: ResetConfirm):
