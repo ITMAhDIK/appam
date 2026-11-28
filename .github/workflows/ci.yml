@@ -113,51 +113,55 @@ jobs:
         if: always()
         run: docker rm -f appam-postgres appam-redis appam-minio || true
 
-  external-provider-smoke:
+  free-provider-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
-      AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
-      AI_API_KEY: ${{ secrets.AI_API_KEY }}
-      AI_MODEL: ${{ secrets.AI_MODEL }}
-      AI_TIMEOUT_SECONDS: "90"
-      AI_MAX_TOKENS: "6000"
+      # Ollama's local OpenAI-compatible endpoint requires a non-empty API key,
+      # but intentionally ignores its value. This is not a production credential.
+      AI_BASE_URL: http://127.0.0.1:11434/v1
+      AI_API_KEY: ollama
+      AI_MODEL: qwen2.5:0.5b
+      AI_ALLOW_INSECURE_HTTP: "true"
+      AI_TIMEOUT_SECONDS: "180"
+      AI_MAX_TOKENS: "256"
       AI_TEMPERATURE: "0.2"
-      KAVENEGAR_API_KEY: ${{ secrets.KAVENEGAR_API_KEY }}
-      KAVENEGAR_OTP_TEMPLATE: ${{ secrets.KAVENEGAR_OTP_TEMPLATE }}
-      APPAM_OTP_TEST_PHONE: ${{ secrets.APPAM_OTP_TEST_PHONE }}
-      SMTP_HOST: ${{ secrets.SMTP_HOST }}
-      SMTP_PORT: ${{ secrets.SMTP_PORT }}
-      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-      SMTP_FROM: ${{ secrets.SMTP_FROM }}
-      APPAM_OTP_TEST_EMAIL: ${{ secrets.APPAM_OTP_TEST_EMAIL }}
-      APP_ENV: production
+      APP_ENV: integration
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: "1025"
+      SMTP_FROM: "Appam CI <noreply@appam.invalid>"
+      SMTP_USE_TLS: "false"
+      MAILPIT_API_URL: http://127.0.0.1:8025
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install managed AI provider client
-        if: env.AI_API_KEY != '' && env.AI_MODEL != ''
-        run: pip install -r backend/orchestrator/requirements.txt
-      - name: Call the real managed AI provider (billable API request)
-        if: env.AI_API_KEY != '' && env.AI_MODEL != ''
+      - name: Start free local AI and email sandbox APIs
+        run: |
+          docker run -d --name appam-ollama -p 11434:11434 ollama/ollama:latest
+          docker run -d --name appam-mailpit -p 1025:1025 -p 8025:8025 axllent/mailpit:latest
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && curl -fsS http://127.0.0.1:8025/api/v1/info >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          curl -fsS http://127.0.0.1:8025/api/v1/info >/dev/null
+      - name: Download the free Qwen 2.5 0.5B model
+        run: docker exec appam-ollama ollama pull qwen2.5:0.5b
+      - name: Install AI and Identity service dependencies
+        run: pip install -r backend/orchestrator/requirements.txt -r backend/identity/requirements.txt
+      - name: Call Appam AI adapter through Ollama's OpenAI-compatible API
         run: python scripts/check_ai_provider.py
-      - name: Report missing AI provider credentials
-        if: env.AI_API_KEY == '' || env.AI_MODEL == ''
-        run: echo "AI_PROVIDER_SMOKE=skipped_missing_AI_API_KEY_or_AI_MODEL"
-      - name: Install OTP provider client
-        if: env.KAVENEGAR_API_KEY != '' || env.SMTP_HOST != ''
-        run: pip install -r backend/identity/requirements.txt
-      - name: Verify real Kavenegar/SMTP credentials and optionally deliver one test OTP
-        if: env.KAVENEGAR_API_KEY != '' || env.SMTP_HOST != ''
+      - name: Run the complete signup-email-OTP-verify-login flow through Mailpit
         env:
           PYTHONPATH: backend/identity
-        run: python scripts/smoke_otp_providers.py
-      - name: Report missing OTP provider credentials
-        if: env.KAVENEGAR_API_KEY == '' && env.SMTP_HOST == ''
-        run: echo "OTP_PROVIDER_SMOKE=skipped_missing_provider_credentials"
+        run: python scripts/smoke_otp_mailpit.py
+      - name: Stop ephemeral AI and email sandbox services
+        if: always()
+        run: docker rm -f appam-ollama appam-mailpit || true
 
   kubernetes-worker-smoke:
     runs-on: ubuntu-latest

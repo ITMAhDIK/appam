@@ -281,7 +281,7 @@ def signup(payload: SignupRequest):
                   "verification_required": True, "challenge_id": challenge_id,
                   "expires_in": OTP_TTL_SECONDS}
         # Only expose OTP in local development so automated/manual local tests can verify.
-        if APP_ENV != "production":
+        if APP_ENV in ("development", "test"):
             result["development_verification_code"] = code
     from otp_delivery import deliver_otp
     try:

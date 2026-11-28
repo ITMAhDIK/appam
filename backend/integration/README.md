@@ -1,16 +1,22 @@
 # Integration smoke tests
 
-`smoke_services.py` verifies PostgreSQL transaction/read-write behavior, Redis TTL/read-write behavior and an S3-compatible object store's put/head/get/delete lifecycle against real service containers. These tests are executed in GitHub Actions using ephemeral PostgreSQL, Redis and PGSTY Silo instances.
+## Infrastructure services
+
+\`smoke_services.py\` verifies PostgreSQL transaction/read-write behavior, Redis TTL/read-write behavior and an S3-compatible object store's put/head/get/delete lifecycle against real service containers. These tests run in GitHub Actions using ephemeral PostgreSQL, Redis and PGSTY Silo instances.
 
 These tests establish that the external services are reachable and support the required primitives. They do **not** migrate Identity, Projects or Orchestrator from SQLite, nor do they establish production persistence/backup/restore policies. The services remain on their current SQLite adapters until a separate migration is implemented.
 
-`smoke_otp_providers.py` validates Kavenegar account credentials using the Account Info API and validates SMTP TLS/authentication. An actual OTP/email is sent only when `APPAM_OTP_TEST_PHONE` or `APPAM_OTP_TEST_EMAIL` is configured as an explicit test destination. No destination means no message is sent.
+## Free provider compatibility smoke tests
 
-The external provider CI job reads credentials from GitHub Actions Secrets. Configure:
+The \`free-provider-smoke\` CI job uses disposable local services and requires no GitHub Actions secrets or paid accounts:
 
-- `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`
-- `KAVENEGAR_API_KEY`, optionally `KAVENEGAR_OTP_TEMPLATE`, `APPAM_OTP_TEST_PHONE`
-- `SMTP_HOST`, optionally `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `APPAM_OTP_TEST_EMAIL`
+- **AI:** Ollama exposes an OpenAI-compatible \`/v1/chat/completions\` endpoint. CI downloads the free \`qwen2.5:0.5b\` model and invokes Appam's actual \`ai_engine.call_model()\` adapter. The non-empty \`AI_API_KEY=ollama\` value is required by Appam configuration but is ignored by the local Ollama server. \`AI_ALLOW_INSECURE_HTTP=true\` is enabled only for this loopback integration test.
+- **OTP/email:** Mailpit receives email through SMTP and exposes a local API/UI. The test runs the actual Identity FastAPI signup route, captures the OTP from Mailpit's mailbox, verifies both incorrect and correct codes, then checks login and the authenticated \`/me\` route. The generated recipient uses the reserved \`.invalid\` domain; no real email or SMS is sent.
 
-An empty/missing credential produces an explicit **skipped** check, not a passed live-integration test. The AI smoke request is a real provider API call and may be billable. SMS/email delivery tests can send one test message to the explicitly configured destination.
-The ephemeral CI object-store image uses [PGSTY Silo](https://github.com/pgsty/silo), a maintained MinIO-compatible S3 server. MinIO's upstream repository was archived in April 2026, so the CI job does not depend on the discontinued upstream image. 
+The test adapter accepts \`SMTP_USE_TLS=false\` only outside production. Production mode continues to require SMTP TLS, and SMTP authentication is rejected unless TLS is enabled.
+
+These tests verify Appam's provider adapters and end-to-end flow without requiring arbitrary third-party credentials. They are **not** a live test of a hosted commercial AI provider or Kavenegar/SMS carrier. Actual SMS delivery and a hosted paid/free-tier AI vendor still require credentials issued by that provider.
+
+## Production integration boundary
+
+PostgreSQL, Redis and S3 smoke tests prove that the service containers support the required connectivity and primitives. They do **not** prove that Appam's existing services have migrated from SQLite or that production backup/restore, retention, scaling and access-control policies are complete.
