@@ -131,10 +131,12 @@ async def create_plan(payload:PlanRequest, authorization:str|None=Header(default
                       projects:httpx.AsyncClient=Depends(get_projects_client)):
     unknown=sorted(set(payload.selected_agents)-AGENTS)
     if unknown: raise HTTPException(422,f"Unknown agents: {', '.join(unknown)}")
+    if "product" not in payload.selected_agents or "developer" not in payload.selected_agents:
+        raise HTTPException(422,"Product and Developer agents are required.")
     project=await require_owned_project(projects,payload.project_id,authorization)
     try:
         pipeline=await run_agent_pipeline(project_name=project["name"],idea=payload.idea,
-          selected_agents=payload.selected_agents,model_hint=payload.model)
+          selected_agents=payload.selected_agents,model_hint=payload.model,phase="planning")
     except AIConfigurationError as exc:
         raise HTTPException(503,str(exc)) from exc
     except AIProviderError as exc:
@@ -177,12 +179,51 @@ async def approve_plan(plan_id:str,authorization:str|None=Header(default=None),
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row=owned_plan(conn,plan_id,user["id"])
-        if row["state"]=="applied": return {"plan":plan_view(row)}
-        if row["state"] not in ("awaiting_approval","applying"):
+        if row["state"]=="applied":
+            return {"plan":plan_view(row)}
+        if row["state"]=="executing":
+            raise HTTPException(409,"Agent execution is already in progress.")
+        if row["state"] not in ("awaiting_approval","approved","applying"):
             raise HTTPException(409,f"Plan cannot be approved from state {row['state']}.")
-        if row["state"]=="awaiting_approval":
-            conn.execute("UPDATE plans SET state='applying',updated_at=? WHERE id=?",(now_ts(),plan_id))
-        project_id,files,revision=row["project_id"],json.loads(row["files_json"]),row["revision"]
+        needs_execution = row["state"] != "applying"
+        if needs_execution:
+            conn.execute("UPDATE plans SET state='executing',updated_at=? WHERE id=?",
+                         (now_ts(),plan_id))
+        project_id=row["project_id"]
+        files=json.loads(row["files_json"])
+        revision=row["revision"]
+        prior_outputs=json.loads(row["agent_results_json"])
+        selected=json.loads(row["selected_agents_json"])
+
+    if needs_execution:
+        try:
+            pipeline=await run_agent_pipeline(project_name=row["project_name"],idea=row["idea"],
+              selected_agents=selected,prior_outputs=prior_outputs,phase="execution")
+        except AIConfigurationError as exc:
+            with db() as conn:
+                conn.execute("UPDATE plans SET state='approved' WHERE id=? AND owner_id=? AND state='executing'",
+                             (plan_id,user["id"]))
+            raise HTTPException(503,str(exc)) from exc
+        except AIProviderError as exc:
+            with db() as conn:
+                conn.execute("UPDATE plans SET state='approved' WHERE id=? AND owner_id=? AND state='executing'",
+                             (plan_id,user["id"]))
+            raise HTTPException(503,str(exc)) from exc
+        except AgentOutputError as exc:
+            with db() as conn:
+                conn.execute("UPDATE plans SET state='approved' WHERE id=? AND owner_id=? AND state='executing'",
+                             (plan_id,user["id"]))
+            raise HTTPException(502,str(exc)) from exc
+        merged_outputs={**prior_outputs,**pipeline["agent_results"]}
+        with db() as conn:
+            updated=conn.execute("""UPDATE plans SET files_json=?,agent_results_json=?,provider_model=?,
+              state='applying',updated_at=? WHERE id=? AND owner_id=? AND state='executing'""",
+              (json.dumps(pipeline["files"],ensure_ascii=False),
+               json.dumps(merged_outputs,ensure_ascii=False),pipeline["provider_model"],
+               now_ts(),plan_id,user["id"]))
+            if updated.rowcount != 1:
+                raise HTTPException(409,"Plan state changed during agent execution.")
+            files=pipeline["files"]
     try:
         response=await projects.put(f"/v1/projects/{project_id}/workspace/batch",
           headers={"Authorization":authorization or ""},
@@ -212,7 +253,7 @@ async def request_changes(plan_id:str,payload:ChangeRequest,user:dict=Depends(cu
                      (now_ts(),plan_id))
     try:
         pipeline=await run_agent_pipeline(project_name=project_name,idea=idea,
-          selected_agents=selected,feedback=payload.feedback)
+          selected_agents=selected,feedback=payload.feedback,phase="planning")
     except AIConfigurationError as exc:
         with db() as conn:
             conn.execute("UPDATE plans SET state='awaiting_approval' WHERE id=? AND owner_id=? AND state='generating_revision'",(plan_id,user["id"]))
@@ -226,10 +267,9 @@ async def request_changes(plan_id:str,payload:ChangeRequest,user:dict=Depends(cu
             conn.execute("UPDATE plans SET state='awaiting_approval' WHERE id=? AND owner_id=? AND state='generating_revision'",(plan_id,user["id"]))
         raise HTTPException(502,str(exc)) from exc
     with db() as conn:
-        updated=conn.execute("""UPDATE plans SET feedback=?,files_json=?,agent_results_json=?,provider_model=?,
+        updated=conn.execute("""UPDATE plans SET feedback=?,files_json='[]',agent_results_json=?,provider_model=?,
           state='awaiting_approval',revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND state='generating_revision'""",
-          (payload.feedback,json.dumps(pipeline["files"],ensure_ascii=False),
-           json.dumps(pipeline["agent_results"],ensure_ascii=False),pipeline["provider_model"],
+          (payload.feedback,json.dumps(pipeline["agent_results"],ensure_ascii=False),pipeline["provider_model"],
            now_ts(),plan_id,user["id"]))
         if updated.rowcount != 1:
             raise HTTPException(409,"Plan changed while the revision was being generated.")
