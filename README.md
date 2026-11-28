@@ -16,11 +16,27 @@ Appam turns a natural-language idea into an approved product plan, then coordina
 
 ## Current status
 
-This branch contains an interactive product prototype and initial microservice scaffolding. The website includes a landing page, sign-in/sign-up mock, project idea form, proposal approval/revision flow, agent overview, and demo pricing.
+This branch contains a working microservice foundation and an integrated browser-to-backend workflow. It is not yet a production deployment: public infrastructure, provider credentials, and several product capabilities still need configuration or implementation.
 
-**Connected in this branch:** the landing-page signup/login UI now uses the Identity API through the public Gateway. It supports email or Iranian mobile signup, OTP verification/resend, login, short-lived access tokens with rotating refresh tokens, logout, password recovery, and real owner-scoped project creation. Identity credentials, roles, OTP challenges, password-reset challenges and refresh sessions are persisted in PostgreSQL 16. Browser code never connects directly to the database.
+**Working application flow in this branch**
+- Signup with email or Iranian mobile number, OTP verification/resend, login, logout, password recovery, refresh-token rotation and PostgreSQL-backed user/role/session storage.
+- Project creation with owner isolation and persistent Project & Workspace storage.
+- Real Orchestrator calls through the Gateway. Product, Architect and UI/UX agents create an approval proposal; after the user approves, Developer and QA execute and generated files are committed as an immutable workspace version.
+- Studio connects to the declarative Preview Engine and can request a real debug APK build through the Android Build API, poll status/logs and download the owner-scoped artifact when a Kubernetes worker is available.
+- Billing, Admin and service health APIs are independently available behind the Gateway.
 
-**Deployment still required:** this repository does not contain a public API server hostname or production provider credentials. Before a public GitHub Pages deployment can use authentication, configure the HTTPS Gateway URL in `assets/js/config.js`, set the exact frontend origin in `GATEWAY_ALLOWED_ORIGINS`, provision strong database/JWT/OTP secrets, and configure Kavenegar SMS or TLS-enabled SMTP. The AI orchestration, Studio editing, live emulator, live payment provider and production APK worker still require their respective service integrations and infrastructure.
+**Database and service boundaries**
+- Identity owns its account database in PostgreSQL 16. On upgrade, the one-shot Compose migration service preserves accounts from the previous SQLite volume before Identity starts.
+- Projects, Orchestrator, Billing, Admin, Preview and Android Build each own a separate persistent store/volume. Several of these services still use SQLite single-instance storage, so the current deployment is service-separated but not horizontally scalable across all services.
+- Only the API Gateway publishes a host port in the development Compose stack; the other services and PostgreSQL stay on the Docker network.
+
+**What is not finished**
+- The Studio chat and file tree are not yet a full code editor or an AI change-request loop; current Save records a workspace checkpoint rather than editing source files.
+- Preview is a safe, declarative browser representation of `appam.preview.json`, not a native Android emulator.
+- Public GitHub Pages cannot access a local Gateway. A public HTTPS Gateway deployment, `assets/js/config.js` URL, exact CORS origin, secrets, SMS/email provider credentials and real AI provider credentials are required before public signup or AI generation can work.
+- Actual payment settlement requires live Zarinpal merchant configuration. Release-signed APKs require a separate managed signing service; current build target is a debug APK.
+
+The branch CI exercises PostgreSQL account migration/authentication, service API tests, a free OpenAI-compatible AI sandbox, OTP email through Mailpit, and a real Kotlin APK build. A separate Kubernetes worker smoke job validates the full isolated worker path. Check the latest Actions run before treating any in-progress job as complete.
 
 ## Repository layout
 
