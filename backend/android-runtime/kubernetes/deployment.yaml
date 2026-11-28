@@ -2,6 +2,10 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: appam-runtime
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -37,6 +41,9 @@ spec:
         app.kubernetes.io/part-of: appam
     spec:
       terminationGracePeriodSeconds: 120
+      securityContext:
+        seccompProfile:
+          type: Unconfined
       nodeSelector:
         appam.io/kvm: "true"
       tolerations:
