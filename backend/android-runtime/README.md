@@ -17,13 +17,13 @@ Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. The `android-runt
 
 The CI workflow now uses one concurrency group per feature branch, keeps only the newest PR run, and no longer starts a separate Pages deployment from feature branches. Runs queued before that change are not automatically rewritten with the new concurrency settings.
 
-To clear those stale queued runs without cancelling the current PR validation or touching main, run this from PowerShell with GitHub CLI authenticated for Actions write access:
+To clear those stale queued runs without cancelling the current PR validation or touching `main`, run this from PowerShell with GitHub CLI authenticated for Actions write access:
 
-\`\`\`powershell
+```powershell
 ./scripts/cancel_stale_appam_ci_runs.ps1
-\`\`\`
+```
 
-The script keeps the Appam CI run for the specified commit, cancels older queued CI runs and any obsolete feature-branch Pages run, and does not change completed runs or repository content. The script reads the current head SHA from PR #1 automatically.
+The script reads the current head SHA from PR #1, preserves its current `pull_request` Appam CI run, cancels older queued CI runs and any obsolete feature-branch Pages run, and does not change completed runs or repository content.
 
 ## Kubernetes node preparation
 
