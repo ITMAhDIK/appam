@@ -149,3 +149,9 @@ def test_studio_conversation_routes_are_allowlisted_but_not_writable_messages():
     assert gateway.route_allowed("orchestrator", f"v1/projects/{project}/conversations", "POST")
     assert gateway.route_allowed("orchestrator", f"v1/projects/{project}/conversations/{conversation}/messages", "GET")
     assert not gateway.route_allowed("orchestrator", f"v1/projects/{project}/conversations/{conversation}/messages", "POST")
+
+
+def test_preview_runtime_capabilities_are_read_only_and_allowlisted():
+    assert gateway.route_allowed("preview", "v1/runtime/capabilities", "GET") is True
+    assert gateway.route_allowed("preview", "v1/runtime/capabilities", "POST") is False
+    assert gateway.route_allowed("preview", "v1/runtime/capabilities", "DELETE") is False

@@ -82,6 +82,7 @@ def route_allowed(service:str,path:str,method:str)->bool:
    return (method=="GET" and (action is None or action in ("logs","artifact"))) or (method=="DELETE" and action is None)
   return False
  if service=="preview":
+  if path=="v1/runtime/capabilities": return method=="GET"
   return method in ("GET","POST","DELETE") and (path=="health" or parts[:2]==["v1","previews"])
  if service=="admin":
   if path=="health" or path in {"v1/overview","v1/users","v1/projects","v1/models","v1/pricing","v1/usage","v1/audit"}:

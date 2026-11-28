@@ -248,8 +248,9 @@ def session_view(row: sqlite3.Row) -> dict:
         "expires_at": row["expires_at"],
         "document_url": f"/v1/previews/{row['id']}/document",
         "events_url": f"/v1/previews/{row['id']}/events",
-        "preview_mode": "declarative-source-preview",
-        "runtime_note": "Rendered from appam.preview.json; this is not an Android emulator or APK runtime.",
+        "preview_mode": "design",
+        "runtime_capabilities": {"design_preview": True, "android_emulator": False, "apk_execution": False, "screen_stream": False, "touch_input": False},
+        "runtime_note": "Design preview only. No Android Emulator runtime is deployed.",
     }
 
 
@@ -305,6 +306,24 @@ async def health():
     with db() as conn:
         conn.execute("SELECT 1")
     return {"service": "preview", "status": "ok", "version": SERVICE_VERSION}
+
+
+
+@app.get("/v1/runtime/capabilities")
+async def runtime_capabilities():
+    """Report runtime features actually deployed by the Preview service."""
+    return {
+        "design_preview": True,
+        "android_emulator": False,
+        "apk_execution": False,
+        "screen_stream": False,
+        "touch_input": False,
+        "status": "design_only",
+        "message": (
+            "Android Emulator runtime is not deployed. The current Preview Engine "
+            "renders appam.preview.json and does not execute APK files."
+        ),
+    }
 
 
 @app.post("/v1/previews", status_code=201)

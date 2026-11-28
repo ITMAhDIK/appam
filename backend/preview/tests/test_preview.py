@@ -299,3 +299,32 @@ def test_sse_stream_emits_workspace_version_update(client, monkeypatch):
     assert "event: ready" in events
     assert "event: update" in events
     assert '"project_version_id": "v2"' in events
+
+
+def test_runtime_capabilities_never_claim_android_execution_without_a_controller(client):
+    c, _ = client
+    response = c.get("/v1/runtime/capabilities")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["design_preview"] is True
+    assert body["android_emulator"] is False
+    assert body["apk_execution"] is False
+    assert body["screen_stream"] is False
+    assert body["touch_input"] is False
+    assert body["status"] == "design_only"
+
+
+def test_preview_session_exposes_machine_readable_design_only_capabilities(client):
+    c, _ = client
+    response = create_session(c)
+    assert response.status_code == 201
+    session = response.json()["session"]
+    assert session["preview_mode"] == "design"
+    assert session["runtime_capabilities"] == {
+        "design_preview": True,
+        "android_emulator": False,
+        "apk_execution": False,
+        "screen_stream": False,
+        "touch_input": False,
+    }
+    assert "not deployed" in session["runtime_note"]
