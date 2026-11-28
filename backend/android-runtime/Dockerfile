@@ -8,13 +8,13 @@ ENV ANDROID_HOME=/opt/android-sdk \
     ANDROID_AVD_HOME=/data/avd \
     ANDROID_USER_HOME=/data/android-user \
     ANDROID_EMULATOR_HOME=/data/android-user \
-    PATH=/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/opt/android-sdk/emulator:/opt/android-sdk/build-tools/36.0.0:/usr/local/bin:${PATH} \
+    PATH=/opt/venv/bin:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/opt/android-sdk/emulator:/opt/android-sdk/build-tools/36.0.0:/usr/local/bin:${PATH} \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     ANDROID_RUNTIME_DATA_DIR=/data
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3 python3-pip ca-certificates curl unzip zip bash coreutils \
+      python3 python3-pip python3-venv ca-certificates curl unzip zip bash coreutils \
       libasound2 libnss3 libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 \
       libxrandr2 libxdamage1 libxfixes3 libxrender1 libxext6 libxkbcommon0 \
       libglib2.0-0 libdbus-1-3 libfontconfig1 libgl1 libpulse0 libstdc++6 \
@@ -38,7 +38,7 @@ RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" /tmp/android-tools \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip3 install --no-cache-dir --break-system-packages -r requirements.txt
+RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
 COPY app.py ./app.py
 RUN mkdir -p /data/avd /data/android-user /data/sessions && chmod 0777 /data /data/avd /data/android-user /data/sessions
 
