@@ -16,9 +16,9 @@
 <section id="authGate" class="billing-panel auth-gate" hidden>
 <div class="billing-icon">♙</div>
 <h1>برای مشاهده حساب وارد شو</h1>
-<p>اطلاعات اشتراک و کیف پول فقط پس از احراز هویت از سرویس Billing دریافت می‌شود. باید از صفحه اصلی وارد حساب شده باشی؛ نشست ورود در حافظه نشست مرورگر نگهداری می‌شود.</p>
-<p class="muted-note">ثبت‌نام و ورود از طریق سرویس Identity انجام می‌شود. پس از ورود در صفحه اصلی، این بخش اطلاعات اشتراک و کیف پول را از Gateway دریافت می‌کند.</p>
-<a class="btn btn-primary" href="./index.html">بازگشت به صفحه اصلی</a>
+<p>برای نمایش اشتراک و کیف پول، نشست معتبر Identity لازم است. Billing اعتبار نشست را از Identity می‌گیرد و سپس درخواست‌های حساب را با Bearer Token واقعی از طریق API Gateway ارسال می‌کند.</p>
+<p class="muted-note">پس از ورود موفق، به همین صفحه و پلن انتخاب‌شده بازمی‌گردی. هیچ توکن آزمایشی یا توکن ساختگی در مرورگر استفاده نمی‌شود.</p>
+<a class="btn btn-primary" data-billing-login href="./index.html?auth=login">ورود به حساب</a>
 </section>
 <section id="billingApp" hidden>
 <div class="billing-intro">

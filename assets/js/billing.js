@@ -9,7 +9,13 @@
  function key(prefix){const id=window.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);return prefix+"-"+id;}
  async function api(path,options={}){
   if(!window.AppamAuth)throw new Error("Auth client is unavailable.");
+  if(!window.AppamAuth.getAccessToken())throw new Error("نشست معتبر Identity موجود نیست؛ ابتدا وارد حساب شو.");
   return window.AppamAuth.request("billing",path,options);
+ }
+ function configureLoginReturn(){
+  const returnTo=location.pathname+location.search+location.hash;
+  const href="./index.html?auth=login&return="+encodeURIComponent(returnTo);
+  document.querySelectorAll("[data-billing-login]").forEach(link=>{link.href=href;});
  }
  function date(ts){return ts?new Date(Number(ts)*1000).toLocaleDateString("fa-IR"):"—";}
  function showApp(){ $("#authGate").hidden=true;$("#billingApp").hidden=false; }
@@ -59,6 +65,9 @@
  }
  async function refresh(){
   hideNotice();
+  const health=await api("health");
+  if(!health||health.service!=="billing"||health.status!=="ok")
+   throw new Error("سرویس Billing از مسیر API Gateway آماده پاسخ‌گویی نیست.");
   const [plans,subscription,wallet,ledger]=await Promise.all([
    api("/v1/plans"),api("/v1/subscriptions/me"),api("/v1/wallet"),api("/v1/wallet/transactions?limit=10")
   ]);
@@ -93,7 +102,35 @@
   }catch(error){notice(error.message,true);toast(error.message);}
  });
  $("#refreshBilling").addEventListener("click",async()=>{try{await refresh();toast("اطلاعات حساب به‌روز شد.");}catch(error){notice(error.message,true);}});
- if(!window.AppamAuth||!window.AppamAuth.hasSession()){showAuth();}else{showApp();refresh().catch(error=>notice(error.message,true));}
+ configureLoginReturn();
+ async function bootstrapBilling(){
+  if(!window.AppamAuth){
+   showAuth();notice("سرویس احراز هویت در مرورگر بارگذاری نشده است.",true);return;
+  }
+  if(!window.AppamAuth.hasSession()){
+   showAuth();return;
+  }
+  try{
+   const user=await window.AppamAuth.restoreSession();
+   const accessToken=window.AppamAuth.getAccessToken();
+   if(!user||!accessToken){
+    window.AppamAuth.clearSession();showAuth();
+    notice("نشست ورود معتبر نیست یا منقضی شده است. دوباره وارد حساب شو.",true);return;
+   }
+   showApp();
+   await refresh();
+  }catch(error){
+   if(error.status===401){
+    window.AppamAuth.clearSession();showAuth();
+    notice("اعتبار ورود تأیید نشد. دوباره از طریق Identity وارد شو.",true);
+   }else{
+    // Keep the authenticated page visible so the user can retry when the
+    // Gateway/Billing service recovers; never replace the token with a demo token.
+    showApp();notice(error.message||"ارتباط با Gateway یا Billing برقرار نشد.",true);
+   }
+  }
+ }
+ bootstrapBilling();
  if(params.get("payment")==="success"){notice("بازگشت از درگاه انجام شد؛ وضعیت پرداخت و کیف پول را تازه‌سازی کن.");}
  if(params.get("payment")==="failed"){notice("پرداخت تکمیل نشد. وضعیت سفارش را بررسی کن.",true);}
 })();

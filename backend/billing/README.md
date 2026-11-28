@@ -45,7 +45,9 @@ pip install -r requirements.txt
 APP_ENV=development IDENTITY_JWT_SECRET=local-development-only-change-this-secret-before-deploying BILLING_ZARINPAL_MERCHANT_ID=your-sandbox-merchant BILLING_ZARINPAL_SANDBOX=true BILLING_CALLBACK_URL=http://localhost:8080/api/billing/v1/payments/zarinpal/callback BILLING_DATABASE_PATH=./data/billing.sqlite3 uvicorn app:app --reload --port 8004
 \`\`\`
 
-Never put merchant credentials in the browser or commit them. The current landing-page login form is still a demo; the Billing page requires a valid Identity access token to be stored by the eventual real login flow.
+Never put merchant credentials in the browser or commit them. The landing-page login is backed by the Identity service through the API Gateway. The Billing page calls `AppamAuth.restoreSession()` before showing account data; this validates `GET /identity/v1/auth/me`, refreshes an expired access token using the rotating refresh token, and then sends the current signed Identity access JWT in the `Authorization: Bearer` header through `/api/billing/*`. Billing never accepts a demo token or client-supplied owner ID. If authentication is missing or invalid, the user is sent back to the Identity login and returned to the same Billing URL after login.
+
+For production, configure `APPAM_API_BASE` to the public HTTPS Gateway URL ending in `/api` and include the exact frontend origin in Gateway `GATEWAY_ALLOWED_ORIGINS`. The Gateway must be able to resolve the private Billing Service address configured by `BILLING_URL`; the Billing Service and Identity must use the same `IDENTITY_JWT_SECRET`. The CI suite includes a signed-JWT request routed through the Gateway into the real Billing FastAPI application and verifies missing/expired tokens are rejected.
 
 ## Production boundary
 
