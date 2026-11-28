@@ -32,6 +32,10 @@
 <input id="authIdentity" type="text" inputmode="email" autocomplete="username" placeholder="مثلاً ۰۹۱۲۱۲۳۴۵۶۷ یا name@example.com">
 <label for="authPassword">رمز عبور</label>
 <input type="password" id="authPassword" autocomplete="current-password" minlength="10" placeholder="حداقل ۱۰ کاراکتر، شامل حرف و عدد">
+<div id="authPasswordConfirmWrap" hidden>
+<label for="authPasswordConfirm">تکرار رمز عبور</label>
+<input type="password" id="authPasswordConfirm" autocomplete="new-password" minlength="10" placeholder="رمز عبور را دوباره وارد کن">
+</div>
 <button class="text-link" type="button" id="authForgot">رمز عبورم را فراموش کرده‌ام</button>
 </div>
 <div id="authVerifyPanel" hidden>
@@ -51,6 +55,8 @@
 <input id="authResetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="۱۲۳۴۵۶">
 <label for="authNewPassword">رمز عبور جدید</label>
 <input id="authNewPassword" type="password" autocomplete="new-password" minlength="10" placeholder="حداقل ۱۰ کاراکتر، شامل حرف و عدد">
+<label for="authNewPasswordConfirm">تکرار رمز عبور جدید</label>
+<input id="authNewPasswordConfirm" type="password" autocomplete="new-password" minlength="10" placeholder="رمز عبور جدید را دوباره وارد کن">
 </div>
 <p id="authMessage" class="auth-message" role="status" aria-live="polite"></p>
 <button class="btn btn-primary full" id="authSubmit" type="button">ورود</button>
