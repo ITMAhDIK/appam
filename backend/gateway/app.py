@@ -16,7 +16,10 @@ ROUTES={
  "build":os.getenv("BUILD_URL","http://android-build:8005"),
  "preview":os.getenv("PREVIEW_URL","http://preview:8006"),
  "admin":os.getenv("ADMIN_URL","http://admin:8007")}
-origins=[x.strip() for x in os.getenv("GATEWAY_ALLOWED_ORIGINS","*").split(",") if x.strip()]
+APP_ENV=os.getenv("APP_ENV","development").lower()
+origins=[x.strip() for x in os.getenv("GATEWAY_ALLOWED_ORIGINS","http://localhost:8000").split(",") if x.strip()]
+if APP_ENV=="production" and (not origins or "*" in origins or any("localhost" in x or "127.0.0.1" in x for x in origins)):
+ raise RuntimeError("Production Gateway requires explicit public GATEWAY_ALLOWED_ORIGINS; wildcard and localhost are forbidden.")
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,
  allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
  allow_headers=["Authorization","Content-Type","If-None-Match"])
@@ -24,6 +27,27 @@ app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,
 def route_allowed(service:str,path:str,method:str)->bool:
  parts=path.split("/")
  if any(part in ("",".","..") for part in parts): return False
+ if service=="identity":
+  routes={
+   "v1/auth/signup":"POST",
+   "v1/auth/verify":"POST",
+   "v1/auth/login":"POST",
+   "v1/auth/refresh":"POST",
+   "v1/auth/logout":"POST",
+   "v1/auth/me":"GET",
+   "v1/auth/verification/resend":"POST",
+   "v1/auth/password-reset/request":"POST",
+   "v1/auth/password-reset/confirm":"POST",
+  }
+  return method=="GET" if path=="health" else routes.get(path)==method
+ if service=="projects":
+  if path=="health": return method=="GET"
+  if path=="v1/projects": return method in ("GET","POST")
+  if re.fullmatch(r"v1/projects/[A-Za-z0-9_-]{1,80}",path):
+   return method in ("GET","PATCH","DELETE")
+  if re.fullmatch(r"v1/projects/[A-Za-z0-9_-]{1,80}/(files|versions)",path):
+   return method in ("GET","POST")
+  return False
  if service=="preview":
   return method in ("GET","POST","DELETE") and (path=="health" or parts[:2]==["v1","previews"])
  if service=="admin":
