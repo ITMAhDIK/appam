@@ -62,6 +62,8 @@ spec:
                   key: identity-jwt-secret
             - name: ANDROID_RUNTIME_DATA_DIR
               value: /data
+            - name: BUILD_URL
+              value: http://android-build:8005
             - name: ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS
               value: "2"
             - name: ANDROID_RUNTIME_MAX_PER_USER
