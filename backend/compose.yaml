@@ -32,7 +32,7 @@ services:
     environment:
       PORT: "8001"
       APP_ENV: ${APP_ENV:-development}
-      IDENTITY_DATABASE_URL: ${IDENTITY_DATABASE_URL:-postgresql://appam_identity:appam-local-dev-only@identity-db:5432/appam_identity}
+      IDENTITY_DATABASE_URL: postgresql://appam_identity:${IDENTITY_POSTGRES_PASSWORD:-appam-local-dev-only}@identity-db:5432/appam_identity
       IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
       IDENTITY_ACCESS_TTL_SECONDS: "900"
       IDENTITY_REFRESH_TTL_SECONDS: "2592000"
