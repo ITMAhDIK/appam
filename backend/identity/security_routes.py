@@ -4,7 +4,7 @@ import hashlib, hmac, os, secrets, sqlite3, time, uuid
 from database import connect_database
 from fastapi import APIRouter, HTTPException
 from pwdlib import PasswordHash
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from otp_delivery import deliver_otp
 
 router = APIRouter()
@@ -23,10 +23,19 @@ def connect():
 def code_hash(cid, code):
     return hmac.new(PEPPER.encode(),f"{cid}:{code}".encode(),hashlib.sha256).hexdigest()
 
+def ascii_digits(value: str) -> str:
+    return value.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+
+
 def normalize(value):
     value=value.strip()
-    if "@" in value: return "email",value.lower()
-    digits=value.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩","01234567890123456789"))
+    if "@" in value:
+        contact=value.lower()
+        import re
+        if not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", contact):
+            raise ValueError("Invalid email address")
+        return "email",contact
+    digits=ascii_digits(value)
     digits="".join(ch for ch in digits if ch.isdigit())
     if digits.startswith("0098") and len(digits)==14: digits="0"+digits[4:]
     if digits.startswith("98") and len(digits)==12: digits="0"+digits[2:]
@@ -44,24 +53,80 @@ class ResetConfirm(BaseModel):
     code: str = Field(pattern=r"^\d{6}$")
     new_password: str = Field(min_length=10,max_length=128)
 
+    @field_validator("code", mode="before")
+    @classmethod
+    def normalize_code(cls, value):
+        return ascii_digits(str(value))
+
+    @field_validator("new_password")
+    @classmethod
+    def strong_password(cls, value: str) -> str:
+        if not any(character.isalpha() for character in value) or not any(character.isdigit() for character in value):
+            raise ValueError("Password must contain letters and numbers.")
+        return value
+
 @router.post("/v1/auth/verification/resend",status_code=202)
 def resend_verification(payload: ResendVerification):
     conn=connect()
     try:
-        old=conn.execute("SELECT v.user_id,u.contact_type,u.contact,u.is_verified FROM verification_challenges v JOIN users u ON u.id=v.user_id WHERE v.id=?" + (" FOR UPDATE OF v, u" if conn.is_postgres else ""),(payload.challenge_id,)).fetchone()
+        old=conn.execute(
+            "SELECT v.user_id,u.contact_type,u.contact,u.is_verified FROM verification_challenges v "
+            "JOIN users u ON u.id=v.user_id WHERE v.id=?" +
+            (" FOR UPDATE OF v, u" if conn.is_postgres else ""),
+            (payload.challenge_id,),
+        ).fetchone()
         if not old or old["is_verified"]:
             raise HTTPException(404,"Verification challenge not found.")
         now=int(time.time())
-        recent=conn.execute("SELECT created_at FROM verification_challenges WHERE user_id=? ORDER BY created_at DESC LIMIT 1",(old["user_id"],)).fetchone()
+        recent=conn.execute(
+            "SELECT created_at FROM verification_challenges WHERE user_id=? ORDER BY created_at DESC LIMIT 1",
+            (old["user_id"],),
+        ).fetchone()
         if recent and now-recent["created_at"]<COOLDOWN:
             raise HTTPException(429,"Please wait before requesting another code.")
-        code=f"{secrets.randbelow(1000000):06d}"; cid=str(uuid.uuid4())
-        conn.execute("INSERT INTO verification_challenges(id,user_id,code_hash,expires_at,created_at) VALUES(?,?,?,?,?)",
-                     (cid,old["user_id"],code_hash(cid,code),now+TTL,now))
+        code=f"{secrets.randbelow(1000000):06d}"
+        cid=str(uuid.uuid4())
+        conn.execute(
+            "INSERT INTO verification_challenges(id,user_id,code_hash,expires_at,created_at) VALUES(?,?,?,?,?)",
+            (cid,old["user_id"],code_hash(cid,code),now+TTL,now),
+        )
         conn.commit()
-    finally: conn.close()
-    try: deliver_otp(kind=old["contact_type"],destination=old["contact"],code=code,purpose="signup")
-    except Exception as exc: raise HTTPException(503,"Verification delivery is temporarily unavailable.") from exc
+    finally:
+        conn.close()
+
+    try:
+        deliver_otp(kind=old["contact_type"],destination=old["contact"],code=code,purpose="signup")
+    except Exception as exc:
+        # Keep the previous challenge usable when delivery of the replacement fails.
+        cleanup=connect()
+        try:
+            cleanup.execute(
+                "DELETE FROM verification_challenges WHERE id=? AND consumed_at IS NULL",
+                (cid,),
+            )
+            cleanup.commit()
+        finally:
+            cleanup.close()
+        raise HTTPException(
+            503,
+            detail={
+                "message":"Verification delivery is temporarily unavailable.",
+                "challenge_id":payload.challenge_id,
+            },
+        ) from exc
+
+    # A replacement becomes authoritative only after the provider accepted delivery.
+    finalize=connect()
+    try:
+        finalize.execute(
+            "UPDATE verification_challenges SET consumed_at=? "
+            "WHERE user_id=? AND id<>? AND consumed_at IS NULL",
+            (int(time.time()),old["user_id"],cid),
+        )
+        finalize.commit()
+    finally:
+        finalize.close()
+
     result={"accepted":True,"challenge_id":cid,"expires_in":TTL}
     if os.getenv("APP_ENV","development").lower()!="production":
         result["development_verification_code"]=code
