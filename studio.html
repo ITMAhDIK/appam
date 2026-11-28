@@ -29,6 +29,13 @@
 </aside>
 <section class="terminal-panel panel"><div class="terminal-head"><div><b>ترمینال و گزارش ساخت</b><span class="terminal-tab active">Build Logs</span><span class="terminal-tab">Tests</span><button class="btn btn-outline" id="downloadBuild" hidden>دانلود APK ↓</button></div><button class="icon-button" id="clearLogs">پاک‌کردن</button></div><div class="terminal-content" id="terminalContent"><p><i>[Studio]</i> <span class="log-info">Appam Studio</span> منتظر اتصال واقعی Workspace و Preview Engine است.</p><p><i>[Build]</i> <span class="log-warn">WAIT</span> وضعیت ساخت پس از ثبت درخواست واقعی APK نمایش داده می‌شود.</p></div></section>
 </div>
+<div class="source-editor-backdrop" id="sourceEditorModal" hidden>
+ <section class="source-editor-panel" role="dialog" aria-modal="true" aria-labelledby="sourceEditorTitle">
+  <header><div><b id="sourceEditorTitle">ویرایش فایل</b><small id="sourceEditorPath"></small></div><button type="button" id="closeSourceEditor" aria-label="بستن">×</button></header>
+  <textarea id="sourceEditorContent" spellcheck="false" aria-label="محتوای فایل پروژه"></textarea>
+  <footer><span id="sourceEditorStatus">تغییرات پس از ذخیره در Workspace ثبت می‌شوند.</span><button type="button" id="saveSourceFile" class="btn btn-primary">ذخیره فایل و ثبت نسخه</button></footer>
+ </section>
+</div>
 <div class="studio-toast" id="studioToast"></div>
 <script src="./assets/js/config.js"></script>
 <script src="./assets/js/auth.js"></script>
