@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 
 @pytest.mark.skipif(not os.getenv("IDENTITY_DATABASE_URL"), reason="PostgreSQL DSN is not configured")
-def test_postgresql_signup_verification_login_refresh_and_password_reset(tmp_path):
+def test_postgresql_signup_verification_login_refresh_and_password_reset(tmp_path, monkeypatch):
     import app as identity
 
     with TestClient(identity.app) as client:
@@ -108,9 +108,24 @@ def test_postgresql_signup_verification_login_refresh_and_password_reset(tmp_pat
         signup_data = signup.json()
         assert "development_verification_code" in signup_data
 
-        verified = client.post("/v1/auth/verify", json={
+        # Resend is a real Identity route and rotates the challenge only after delivery succeeds.
+        import security_routes
+        monkeypatch.setattr(security_routes, "COOLDOWN", 0)
+        resent = client.post("/v1/auth/verification/resend", json={
+            "challenge_id": signup_data["challenge_id"],
+        })
+        assert resent.status_code == 202
+        resend_data = resent.json()
+        assert resend_data["challenge_id"] != signup_data["challenge_id"]
+        assert "development_verification_code" in resend_data
+        assert client.post("/v1/auth/verify", json={
             "challenge_id": signup_data["challenge_id"],
             "code": signup_data["development_verification_code"],
+        }).status_code == 400
+
+        verified = client.post("/v1/auth/verify", json={
+            "challenge_id": resend_data["challenge_id"],
+            "code": resend_data["development_verification_code"],
         })
         assert verified.status_code == 200
         session = verified.json()
