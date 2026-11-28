@@ -14,3 +14,7 @@
 #conversationSelect{width:100%;min-width:0;border:1px solid #30425f;border-radius:6px;background:#111e31;color:#dce7f8;padding:7px 8px;font:inherit;font-size:9px;outline:none}
 #conversationSelect:focus{border-color:#6c8ed1}
 #conversationSelect option{background:#111e31;color:#dce7f8}
+
+.studio-chat-modes{display:flex;gap:6px;padding:9px 10px 5px}
+.studio-chat-modes button{flex:1;border:1px solid #34445f;background:#111e31;color:#9db3d8;border-radius:7px;padding:7px 5px;font:inherit;font-size:9px;cursor:pointer}
+.studio-chat-modes button.active{border-color:#668bd0;background:#1b3151;color:#e5efff}
