@@ -2,7 +2,7 @@
  "use strict";
  const $=s=>document.querySelector(s),params=new URLSearchParams(location.search);
  const name=params.get("name")||"پروژه جدید",idea=params.get("idea")||"";
- const projectId=params.get("project_id")||params.get("projectId")||"";
+ const projectId=params.get("project_id")||params.get("projectId")||"";\n let selectedVersionId=params.get("project_version_id")||params.get("version_id")||"";
  const apiBase=((window.APPAM_CONFIG&&window.APPAM_CONFIG.apiBase)||localStorage.getItem("appam.apiBase")||"").replace(/\/+$/,"");
  const token=(window.AppamAuth&&window.AppamAuth.getAccessToken())||sessionStorage.getItem("appam.accessToken")||"";
  let previewSession=null,streamController=null,selectedDevice="phone";
@@ -14,6 +14,78 @@
  function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
  function authHeaders(){return {"Authorization":"Bearer "+(window.AppamAuth.getAccessToken()||token),"Content-Type":"application/json"};}
  async function api(path,options={}){if(!window.AppamAuth)throw new Error("Auth client is unavailable.");const data=await window.AppamAuth.request("preview",path,options);return {ok:true,status:200,json:async()=>data,text:async()=>typeof data==="string"?data:JSON.stringify(data)};}
+ async function serviceApi(service,path,options={}){if(!window.AppamAuth)throw new Error("Auth client is unavailable.");return window.AppamAuth.request(service,path,options);}
+ async function resolveBuildVersion(){
+  if(selectedVersionId)return selectedVersionId;
+  if(!projectId)throw new Error("شناسه پروژه در آدرس Studio موجود نیست.");
+  const data=await serviceApi("projects","v1/projects/"+encodeURIComponent(projectId)+"/versions?limit=1");
+  const latest=data&&data.items&&data.items[0];
+  if(!latest||!latest.id)throw new Error("نسخه‌ای از پروژه برای ساخت APK پیدا نشد.");
+  selectedVersionId=latest.id;
+  return selectedVersionId;
+ }
+ async function downloadBuildArtifact(buildId){
+  const response=await window.AppamAuth.requestRaw("build","v1/builds/"+encodeURIComponent(buildId)+"/artifact");
+  const blob=await response.blob();
+  const objectUrl=URL.createObjectURL(blob);
+  const link=document.createElement("a");
+  link.href=objectUrl;link.download="app-debug.apk";document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
+  toast("دانلود APK آغاز شد.");
+ }
+ async function pollBuild(buildId){
+  let lastLogs="",attempts=0;
+  const terminal=new Set(["succeeded","failed","timed_out","cancelled"]);
+  while(attempts<600){
+   await new Promise(resolve=>setTimeout(resolve,3000));attempts++;
+   const data=await serviceApi("build","v1/builds/"+encodeURIComponent(buildId));
+   const build=data.build||data;
+   const labels={queued:"در صف ساخت",running:"در حال ساخت APK",succeeded:"ساخت موفق",failed:"ساخت ناموفق",timed_out:"زمان ساخت به پایان رسید",cancelled:"ساخت لغو شد"};
+   setPreviewStatus(labels[build.status]||"وضعیت ساخت: "+build.status,build.status==="succeeded");
+   if(build.status==="succeeded"){
+    logs("Android Build completed. APK size: "+Number(build.artifact&&build.artifact.size_bytes||0).toLocaleString("en-US")+" bytes","log-success");
+    $("#downloadBuild").hidden=false;
+    $("#downloadBuild").onclick=()=>downloadBuildArtifact(buildId).catch(error=>toast("دانلود APK ناموفق بود: "+error.message));
+    $("#buildBtn").disabled=false;$("#buildBtn").textContent="ساخت APK دوباره ↓";
+    return;
+   }
+   if(terminal.has(build.status)){
+    logs("Android Build "+build.status+": "+(build.error||"بدون جزئیات خطا"),"log-warn");
+    $("#buildBtn").disabled=false;$("#buildBtn").textContent="تلاش دوباره برای ساخت APK";
+    return;
+   }
+   if(attempts%3===0){
+    try{
+     const logData=await serviceApi("build","v1/builds/"+encodeURIComponent(buildId)+"/logs");
+     const textValue=String(logData.logs||"");
+     if(textValue&&textValue!==lastLogs){const delta=textValue.startsWith(lastLogs)?textValue.slice(lastLogs.length):textValue;lastLogs=textValue;if(delta.trim())logs(delta.trim().slice(-5000),"log-info");}
+    }catch(error){logs("Build log polling: "+error.message,"log-warn");}
+   }
+  }
+  $("#buildBtn").disabled=false;$("#buildBtn").textContent="مشاهده وضعیت ساخت";
+  logs("پیگیری خودکار متوقف شد؛ وضعیت ساخت را دوباره بررسی کن.","log-warn");
+ }
+ async function startAndroidBuild(){
+  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){toast("برای ساخت APK باید وارد حساب شوی.");return;}
+  const button=$("#buildBtn");
+  button.disabled=true;button.textContent="در حال ثبت درخواست ساخت…";$("#downloadBuild").hidden=true;
+  try{
+   const versionId=await resolveBuildVersion();
+   const created=await serviceApi("build","v1/builds",{
+    method:"POST",
+    body:JSON.stringify({project_id:projectId,project_version_id:versionId,variant:"debug",platform:"android"})
+   });
+   const buildId=created&&created.id;
+   if(!buildId)throw new Error("سرویس Build شناسه درخواست را برنگرداند.");
+   logs("Android Build queued · "+buildId,"log-success");
+   button.textContent="در حال ساخت APK…";
+   await pollBuild(buildId);
+  }catch(error){
+   logs("Android Build request failed: "+error.message,"log-warn");
+   toast("ساخت APK شروع نشد: "+error.message);
+   button.disabled=false;button.textContent="تلاش دوباره برای ساخت APK";
+  }
+ }
  function setPreviewStatus(label,ok=true){$("#previewStatusText").textContent=label;$("#previewStatusDot").style.background=ok?"#52d6a0":"#edc879";}
  async function loadPreviewDocument(){if(!previewSession)return;const path=previewSession.document_url+"?device="+selectedDevice;const response=await fetch(apiBase+"/preview"+path,{headers:{"Authorization":"Bearer "+(window.AppamAuth.getAccessToken()||token),"Accept":"text/html"}});if(!response.ok)throw new Error("Preview document HTTP "+response.status);$("#previewFrame").srcdoc=await response.text();$("#previewRevision").textContent="نسخه "+previewSession.revision+" · "+previewSession.project_version_id.slice(0,8);}
  async function consumeEvents(){
@@ -42,8 +114,22 @@
  function appendMessage(who,text,kind){const wrap=document.createElement("div"),inner=document.createElement("div"),small=document.createElement("small"),p=document.createElement("p");wrap.className="message "+kind;small.textContent=who;p.textContent=text;inner.append(small,p);if(kind==="assistant"){const a=document.createElement("span");a.className="message-avatar";a.textContent="✦";wrap.append(a);}wrap.append(inner);$("#chatMessages").append(wrap);$("#chatMessages").scrollTop=$("#chatMessages").scrollHeight;}
  document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{$("#chatInput").value=b.dataset.prompt;$("#chatInput").focus();}));
  document.querySelectorAll("[data-file]").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("[data-file]").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#selectedFile").textContent=b.dataset.file;toast("فایل "+b.dataset.file+" انتخاب شد.");}));
- $("#buildBtn").addEventListener("click",()=>{logs("Build requested — Android Build integration is separate from design preview.","log-warn");toast("ساخت APK از سرویس Android Build انجام می‌شود.");});
- $("#saveBtn").addEventListener("click",()=>toast("ذخیره تغییرات از طریق Workspace Service انجام می‌شود."));
+ $("#buildBtn").addEventListener("click",()=>startAndroidBuild());
+ $("#saveBtn").addEventListener("click",async()=>{
+  if(!projectId||!window.AppamAuth||!window.AppamAuth.hasSession()){toast("برای ثبت نسخه باید وارد حساب شوی.");return;}
+  const button=$("#saveBtn");button.disabled=true;
+  try{
+   const data=await serviceApi("projects","v1/projects/"+encodeURIComponent(projectId)+"/versions",{
+    method:"POST",body:JSON.stringify({message:"Studio manual checkpoint"})
+   });
+   const version=data&&data.version;
+   if(!version||!version.id)throw new Error("نسخه جدید از سرویس Workspace دریافت نشد.");
+   selectedVersionId=version.id;
+   logs("Workspace checkpoint saved · "+version.id,"log-success");
+   toast("نسخه پروژه ثبت شد.");
+  }catch(error){toast("ثبت نسخه ناموفق بود: "+error.message);}
+  finally{button.disabled=false;}
+ });
  $("#refreshPreview").addEventListener("click",async()=>{if(!previewSession){toast("ابتدا پروژه را به Preview Engine متصل کن.");return;}try{const r=await api("/v1/previews/"+previewSession.id+"/refresh",{method:"POST"}),result=await r.json();previewSession=result.session;if(result.changed)logs("Preview synchronized to latest workspace revision.","log-success");await loadPreviewDocument();toast(result.changed?"پیش‌نمایش به‌روز شد.":"پیش‌نمایش از آخرین نسخه استفاده می‌کند.");}catch(e){toast("به‌روزرسانی پیش‌نمایش ناموفق بود: "+e.message);}});
  $("#clearLogs").addEventListener("click",()=>{$("#terminalContent").replaceChildren();logs("Console cleared.");});
  $("#newChat").addEventListener("click",()=>{$("#chatMessages").replaceChildren();appendMessage("دستیار Appam","گفتگوی جدید آماده است. چه تغییری در پروژه می‌خواهی؟","assistant");});
