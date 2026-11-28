@@ -207,3 +207,52 @@ def test_runtime_rejects_builds_that_do_not_belong_to_the_requested_project(tmp_
     else:
         raise AssertionError("A Build from another project was accepted.")
     assert not target.exists()
+
+
+def test_runtime_websocket_authenticates_before_streaming_frames_and_forwards_touch(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    c = client(tmp_path, monkeypatch)
+    now = int(time.time())
+    with runtime.db() as conn:
+        conn.execute(
+            """INSERT INTO runtime_sessions
+            (id,owner_id,project_id,build_id,state,avd_name,emulator_port,package_name,
+             activity_name,apk_sha256,apk_size,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            ("ws-session", "owner-1", "project-1", "build-1", "running", "avd-ws",
+             5554, "com.appam.test", "com.appam.test.MainActivity", "1" * 64, 12, now, now),
+        )
+
+    monkeypatch.setitem(runtime.processes, "ws-session", {
+        "process": SimpleNamespace(returncode=None),
+        "serial": "emulator-5554",
+        "stream_clients": 0,
+        "last_activity": time.monotonic(),
+        "log_handle": None,
+    })
+
+    async def fake_capture(_serial):
+        return b"\xff\xd8test-jpeg-frame"
+
+    async def fake_touch(_serial, message):
+        return {"type": "input_ack", "action": message["type"]}
+
+    monkeypatch.setattr(runtime, "capture_jpeg", fake_capture)
+    monkeypatch.setattr(runtime, "touch_input", fake_touch)
+
+    with c.websocket_connect("/v1/runtime/sessions/ws-session/stream") as socket:
+        socket.send_json({"type": "auth", "token": auth()["Authorization"].split(" ", 1)[1]})
+        assert socket.receive_json()["type"] == "auth_ack"
+        assert socket.receive_bytes().startswith(b"\xff\xd8")
+        socket.send_json({"type": "tap", "x": 0.5, "y": 0.5})
+        acknowledged = False
+        for _ in range(20):
+            item = socket.receive()
+            if item.get("text"):
+                payload = __import__("json").loads(item["text"])
+                if payload.get("type") == "input_ack":
+                    acknowledged = payload.get("action") == "tap"
+                    break
+        assert acknowledged
+    c.close()
