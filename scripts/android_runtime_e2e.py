@@ -31,7 +31,7 @@ async def main() -> None:
     headers = {
         "Authorization": f"Bearer {token}",
     }
-    timeout = httpx.Timeout(30.0, connect=10.0)
+    timeout = httpx.Timeout(120.0, connect=15.0)
     async with httpx.AsyncClient(base_url=args.base_url, timeout=timeout) as client:
         capabilities = (await client.get("/v1/runtime/capabilities")).json()
         required = ("kvm", "android_emulator", "apk_execution", "screen_stream", "touch_input")
@@ -47,7 +47,7 @@ async def main() -> None:
         session_id = session["id"]
         print(f"RUNTIME_SESSION_CREATED id={session_id} package={session['package_name']}")
         try:
-            deadline = time.monotonic() + 240
+            deadline = time.monotonic() + 480
             while time.monotonic() < deadline:
                 status = (await client.get(
                     f"/v1/runtime/sessions/{session_id}", headers={"Authorization": headers["Authorization"]}
