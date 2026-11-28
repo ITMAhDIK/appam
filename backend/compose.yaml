@@ -33,6 +33,7 @@ services:
       PORT: "8001"
       APP_ENV: ${APP_ENV:-development}
       IDENTITY_DATABASE_URL: postgresql://appam_identity:${IDENTITY_POSTGRES_PASSWORD:-appam-local-dev-only}@identity-db:5432/appam_identity
+      IDENTITY_LEGACY_DATABASE_PATH: /legacy-data/identity.sqlite3
       IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
       IDENTITY_ACCESS_TTL_SECONDS: "900"
       IDENTITY_REFRESH_TTL_SECONDS: "2592000"
@@ -48,6 +49,8 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+    volumes:
+      - identity_data:/legacy-data:ro
     depends_on:
       identity-db:
         condition: service_healthy
@@ -166,6 +169,7 @@ volumes:
   billing_data:
   preview_data:
   identity_db_data:
+  identity_data:
   projects_data:
   orchestrator_data:
   android_build_data:
