@@ -324,10 +324,11 @@
     if (AppamAuth.hasSession()) {
       try {
         await AppamAuth.logout();
-        updateAuthButton();
         toast("از حساب خارج شدی.");
       } catch (error) {
         toast(error.message);
+      } finally {
+        updateAuthButton();
       }
     } else {
       readPendingChallenge();
