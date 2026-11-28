@@ -102,6 +102,10 @@ class PlanRequest(BaseModel):
 class ChangeRequest(BaseModel):
     feedback: str = Field(min_length=5, max_length=2000)
 
+
+class StudioChatRequest(BaseModel):
+    message: str = Field(min_length=3, max_length=4000)
+
 AGENTS = {"product", "architect", "uiux", "developer", "qa", "debugger", "release"}
 
 def plan_view(row):
@@ -169,6 +173,87 @@ async def require_owned_project(projects, project_id, authorization):
 async def health():
     with db() as conn: conn.execute("SELECT 1")
     return {"service":"orchestrator","status":"ok","version":SERVICE_VERSION}
+
+
+@app.post("/v1/projects/{project_id}/chat")
+async def studio_chat(project_id: str, payload: StudioChatRequest,
+                      authorization: str | None = Header(default=None),
+                      user: dict = Depends(current_user),
+                      projects: httpx.AsyncClient = Depends(get_projects_client)):
+    """Run a real Developer + QA edit against the latest owned workspace snapshot."""
+    project = await require_owned_project(projects, project_id, authorization)
+    try:
+        versions_response = await projects.get(f"/v1/projects/{project_id}/versions",
+            headers={"Authorization": authorization or ""}, params={"limit": 1})
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Workspace version service is unavailable.") from exc
+    if versions_response.status_code != 200:
+        if versions_response.status_code >= 500:
+            raise HTTPException(503, "Workspace version service is temporarily unavailable.")
+        raise HTTPException(502, "Could not load the current workspace version.")
+    versions = versions_response.json().get("items", [])
+    if not versions:
+        raise HTTPException(409, "The project has no generated workspace yet. Create its first project from the idea flow.")
+    version_id = versions[0].get("id")
+    try:
+        snapshot_response = await projects.get(f"/v1/projects/{project_id}/versions/{version_id}",
+            headers={"Authorization": authorization or ""})
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Workspace snapshot service is unavailable.") from exc
+    if snapshot_response.status_code != 200:
+        raise HTTPException(502, "Could not load the current workspace snapshot.")
+    snapshot = snapshot_response.json().get("version", {}).get("files", {})
+    if not isinstance(snapshot, dict) or not snapshot:
+        raise HTTPException(409, "The current workspace is empty; there are no source files for AI to edit.")
+    if len(snapshot) > 100:
+        raise HTTPException(413, "The current workspace is too large for a single AI edit request.")
+    context_files = []
+    for path, item in snapshot.items():
+        if not isinstance(item, dict) or not isinstance(item.get("content"), str):
+            raise HTTPException(502, "The current workspace contains an unreadable source file.")
+        context_files.append({"path": path, "content": item["content"],
+                              "content_type": item.get("content_type", "text/plain")})
+    instruction = ("Modify the existing Android project, preserving unrelated behavior. "
+        "Return the COMPLETE updated file manifest, not snippets or a patch. Use existing files as source of truth.\n\n"
+        f"Project: {project.get('name', 'Appam project')}\n"
+        f"Original description: {project.get('description', '')}\n"
+        f"User change request: {payload.message}")
+    try:
+        pipeline = await run_agent_pipeline(project_name=project.get("name", "Appam project"),
+            idea=instruction, selected_agents=["developer", "qa"], phase="execution",
+            prior_outputs={"studio_context": {"existing_files": context_files,
+                "current_version_id": version_id, "requested_change": payload.message}})
+    except AIConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except AIProviderError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except AgentOutputError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    files = pipeline.get("files", [])
+    if not files:
+        raise HTTPException(502, "Developer Agent returned no project files.")
+    if pipeline.get("agent_results", {}).get("qa", {}).get("approved") is not True:
+        raise HTTPException(502, "QA Agent did not approve the generated workspace changes.")
+    batch_id = "studio-" + str(uuid.uuid4())
+    await publish_usage_records(pipeline, user["id"], project_id, batch_id)
+    try:
+        response = await projects.put(f"/v1/projects/{project_id}/workspace/batch",
+            headers={"Authorization": authorization or ""},
+            json={"batch_id": batch_id, "message": "Studio AI: " + payload.message[:160], "files": files})
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Workspace service is unavailable; retry the AI edit.") from exc
+    if response.status_code == 401:
+        raise HTTPException(401, "Workspace service rejected authentication.")
+    if response.status_code == 404:
+        raise HTTPException(404, "Project not found.")
+    if response.status_code >= 500:
+        raise HTTPException(503, "Workspace service failed to save AI changes.")
+    if response.status_code not in (200, 201):
+        raise HTTPException(502, "Workspace service rejected the AI file batch.")
+    return {"project_id": project_id, "version": response.json().get("version"),
+        "files": len(files), "provider_model": pipeline.get("provider_model"),
+        "agent_results": pipeline.get("agent_results", {}),
+        "message": "AI changes generated, QA-approved and saved to the workspace."}
 
 @app.post("/v1/plans",status_code=status.HTTP_201_CREATED)
 async def create_plan(payload:PlanRequest, authorization:str|None=Header(default=None),
