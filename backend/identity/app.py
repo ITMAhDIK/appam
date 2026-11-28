@@ -40,14 +40,19 @@ password_hash = PasswordHash.recommended()
 IDENTITY_DATABASE_URL = os.getenv("IDENTITY_DATABASE_URL", "").strip()
 
 if APP_ENV == "production":
-    if len(JWT_SECRET) < 32:
-        raise RuntimeError("IDENTITY_JWT_SECRET must contain at least 32 characters in production.")
+    placeholder_markers = ("replace-with", "change-this", "your-secret", "example-secret", "local-development")
+    if len(JWT_SECRET) < 32 or any(marker in JWT_SECRET.lower() for marker in placeholder_markers):
+        raise RuntimeError("Set a unique random IDENTITY_JWT_SECRET of at least 32 characters before production.")
     if not IDENTITY_DATABASE_URL.startswith(("postgres://", "postgresql://")):
         raise RuntimeError("Production Identity requires IDENTITY_DATABASE_URL pointing to PostgreSQL.")
-    if "appam-local-dev-only" in IDENTITY_DATABASE_URL:
-        raise RuntimeError("Replace the development PostgreSQL password before production deployment.")
-    if len(OTP_PEPPER) < 32 or OTP_PEPPER == JWT_SECRET:
-        raise RuntimeError("Production requires an independent IDENTITY_OTP_PEPPER of at least 32 characters.")
+    if any(marker in IDENTITY_DATABASE_URL.lower() for marker in ("appam-local-dev-only", "replace-with", "change-this")):
+        raise RuntimeError("Replace the development or placeholder PostgreSQL password before production deployment.")
+    if (
+        len(OTP_PEPPER) < 32
+        or OTP_PEPPER == JWT_SECRET
+        or any(marker in OTP_PEPPER.lower() for marker in placeholder_markers)
+    ):
+        raise RuntimeError("Production requires a distinct random IDENTITY_OTP_PEPPER of at least 32 characters.")
 if not JWT_SECRET:
     JWT_SECRET = "local-development-only-change-this-secret-before-deploying"
 
