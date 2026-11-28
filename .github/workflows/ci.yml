@@ -227,7 +227,28 @@ jobs:
           grep -q '"apk_execution":true' /tmp/appam-runtime-health.json
           grep -q '"screen_stream":true' /tmp/appam-runtime-health.json
           grep -q '"touch_input":true' /tmp/appam-runtime-health.json
-      - name: Exercise owner-scoped Build artifact, Emulator launch, live frames and touch
+      - name: Build the API Gateway microservice image
+        run: docker build --pull -t appam-gateway:ci ./backend/gateway
+      - name: Start API Gateway with the isolated Android Runtime route
+        run: |
+          docker run -d --name appam-gateway-ci \
+            --add-host host.docker.internal:host-gateway \
+            -p 8080:8080 \
+            -e APP_ENV=test \
+            -e ANDROID_RUNTIME_URL=http://host.docker.internal:8008 \
+            appam-gateway:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health >/tmp/appam-gateway-health.json; then
+              cat /tmp/appam-gateway-health.json
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              docker logs appam-gateway-ci
+              exit 1
+            fi
+            sleep 2
+          done
+      - name: Exercise owner-scoped Build artifact, Emulator launch, live frames and touch through Gateway
         env:
           IDENTITY_JWT_SECRET: appam-android-runtime-ci-secret-not-for-production
         run: |
@@ -235,14 +256,15 @@ jobs:
           python scripts/android_runtime_e2e.py \
             --build-id ci-runtime-build \
             --project-id ci-runtime-project \
-            --base-url http://127.0.0.1:8008 \
+            --base-url http://127.0.0.1:8080/api/runtime \
             --screenshot "$RUNNER_TEMP/emulator-output/runtime-screen.jpg"
       - name: Capture service logs and stop disposable Build and Runtime services
         if: always()
         run: |
           docker logs appam-android-runtime-ci > "$RUNNER_TEMP/emulator-output/runtime-service.log" 2>&1 || true
           docker logs appam-android-build-ci > "$RUNNER_TEMP/emulator-output/build-service.log" 2>&1 || true
-          docker rm -f appam-android-runtime-ci appam-android-build-ci || true
+          docker logs appam-gateway-ci > "$RUNNER_TEMP/emulator-output/gateway.log" 2>&1 || true
+          docker rm -f appam-gateway-ci appam-android-runtime-ci appam-android-build-ci || true
       - name: Upload real Android Runtime screenshot and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
