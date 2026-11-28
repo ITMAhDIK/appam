@@ -16,6 +16,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 from typing import Generator
 
 import jwt
@@ -45,8 +46,18 @@ if APP_ENV == "production":
         raise RuntimeError("Set a unique random IDENTITY_JWT_SECRET of at least 32 characters before production.")
     if not IDENTITY_DATABASE_URL.startswith(("postgres://", "postgresql://")):
         raise RuntimeError("Production Identity requires IDENTITY_DATABASE_URL pointing to PostgreSQL.")
-    if any(marker in IDENTITY_DATABASE_URL.lower() for marker in ("appam-local-dev-only", "replace-with", "change-this")):
-        raise RuntimeError("Replace the development or placeholder PostgreSQL password before production deployment.")
+    try:
+        database_url_parts = urlsplit(IDENTITY_DATABASE_URL)
+        database_password = unquote(database_url_parts.password or "")
+    except ValueError as exc:
+        raise RuntimeError("IDENTITY_DATABASE_URL is malformed.") from exc
+    if (
+        not database_url_parts.hostname
+        or database_url_parts.path.strip("/") != "appam_identity"
+        or len(database_password) < 32
+        or any(marker in database_password.lower() for marker in ("appam-local-dev-only", "replace-with", "change-this"))
+    ):
+        raise RuntimeError("Production PostgreSQL must use appam_identity and a unique URL-safe password of at least 32 characters.")
     if (
         len(OTP_PEPPER) < 32
         or OTP_PEPPER == JWT_SECRET
