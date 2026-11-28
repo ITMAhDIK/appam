@@ -4,14 +4,14 @@ This is a separate microservice from `android-build`. The Build Service produces
 
 ## Local Docker
 
-A Linux host with working `/dev/kvm` is required. The service deliberately refuses to boot an emulator with software CPU emulation.
+A production Runtime requires a Linux KVM node. For local development on Windows/macOS or Linux without `/dev/kvm`, use the explicit software-emulation Compose profile below. Software mode still boots the Android Emulator and runs the APK, but is slower and is rejected whenever `APP_ENV=production`.
 
 ```bash
-docker compose -f backend/compose.yaml --profile android-runtime up -d --build android-runtime gateway
+docker compose -f backend/compose.yaml --profile android-runtime-software up -d --build android-runtime-software gateway
 curl http://localhost:8080/api/runtime/v1/runtime/capabilities
 ```
 
-Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. For Compose, pass the same value to the runtime service. The default Compose profile does not start the emulator service, so machines without KVM can still run the rest of Appam.
+Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. The `android-runtime-software` profile explicitly enables TCG software acceleration for local development. On a Linux machine with KVM, use `--profile android-runtime` and `android-runtime` instead. Do not enable software acceleration in production.
 
 ## Kubernetes node preparation
 
@@ -19,7 +19,7 @@ Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. For Compose, pass
 2. Confirm `/dev/kvm` exists and is readable/writable by the container runtime.
 3. Label only that worker: `kubectl label node <node-name> appam.io/kvm=true`. Add the matching `appam.io/kvm:NoSchedule` taint if dedicated placement is required.
 4. Build and publish `ghcr.io/itmahdik/appam-android-runtime:<tag>`, create the `appam-runtime-secrets` Secret with key `identity-jwt-secret` containing the exact Identity JWT secret, then review and apply `kubernetes/deployment.yaml`.
-5. Configure Gateway's `ANDROID_RUNTIME_URL` as `http://android-runtime.appam-runtime.svc.cluster.local:8008`. Set Runtime's `BUILD_URL` to the Build API's Kubernetes DNS name; for example, use `http://android-build.<build-namespace>.svc.cluster.local:8005` when Build Service is in a different namespace.
+5. Configure Gateway's `ANDROID_RUNTIME_URL` as `http://android-runtime.appam-runtime.svc.cluster.local:8008`. Configure Runtime's `BUILD_URL` as `http://android-build.appam-builds.svc.cluster.local:8005` because Build Service runs in the separate `appam-builds` namespace. Set Runtime's `BUILD_URL` to the Build API's Kubernetes DNS name; for example, use `http://android-build.<build-namespace>.svc.cluster.local:8005` when Build Service is in a different namespace.
 
 The Deployment intentionally uses one replica and a ReadWriteOnce data claim because active emulator process handles are owned by that Runtime Service instance. Do not scale it horizontally until session scheduling and shared state are moved to a dedicated runtime coordinator. The privileged KVM mount is limited to this service and should only be used on a dedicated, trusted node pool.
 
