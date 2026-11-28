@@ -53,6 +53,8 @@ jobs:
         env:
           PYTHONPATH: .
         run: pytest -q
+      - name: Validate Android Runtime Kubernetes and Compose manifests
+        run: python scripts/validate_android_runtime_manifest.py
       - name: Install orchestrator dependencies
         run: pip install -r backend/orchestrator/requirements.txt
       - name: Run orchestrator and workspace integration tests
