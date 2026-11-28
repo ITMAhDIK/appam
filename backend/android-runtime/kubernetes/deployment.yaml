@@ -36,6 +36,7 @@ spec:
         app.kubernetes.io/name: android-runtime
         app.kubernetes.io/part-of: appam
     spec:
+      terminationGracePeriodSeconds: 120
       nodeSelector:
         appam.io/kvm: "true"
       tolerations:
@@ -85,7 +86,7 @@ spec:
               port: http
             initialDelaySeconds: 15
             periodSeconds: 10
-            timeoutSeconds: 5
+            timeoutSeconds: 20
             failureThreshold: 6
           livenessProbe:
             httpGet:
