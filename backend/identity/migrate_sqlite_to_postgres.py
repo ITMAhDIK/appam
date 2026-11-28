@@ -81,7 +81,7 @@ def migrate_sqlite_to_postgres(source_path: str | Path, database_url: str) -> di
                     role_map[int(role["id"])] = int(destination[0])
 
                 counts: dict[str, int] = {"roles": len(role_map)}
-                ordered_tables = ("users", *TABLES[1:])
+                ordered_tables = ("users", "user_roles", *TABLES[1:])
                 for table in ordered_tables:
                     if table not in available:
                         counts[table] = 0
