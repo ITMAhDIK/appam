@@ -461,3 +461,153 @@ def test_studio_chat_mode_answers_and_persists_without_changing_workspace(client
     )
     assert [item["role"] for item in history.json()["items"]] == ["user", "assistant"]
     assert all(item["status"] == "completed" for item in history.json()["items"])
+
+
+def test_identity_signup_login_authenticates_projects_and_persistent_studio(clients, monkeypatch, tmp_path):
+    """A real Identity-issued JWT must work across Projects and Studio services."""
+    pc, oc = clients
+    identity_root = Path(__file__).resolve().parents[2] / "identity"
+    monkeypatch.syspath_prepend(str(identity_root))
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("IDENTITY_DATABASE_URL", "")
+    monkeypatch.setenv("IDENTITY_JWT_SECRET", orchestrator.JWT_SECRET)
+
+    identity_spec = importlib.util.spec_from_file_location(
+        "identity_app_studio_e2e", identity_root / "app.py"
+    )
+    identity_app = importlib.util.module_from_spec(identity_spec)
+    sys.modules["identity_app_studio_e2e"] = identity_app
+    identity_spec.loader.exec_module(identity_app)
+
+    monkeypatch.setattr(identity_app, "DATABASE_PATH", str(tmp_path / "identity-studio-e2e.sqlite3"))
+    monkeypatch.setattr(identity_app, "IDENTITY_DATABASE_URL", "")
+    import otp_delivery
+    monkeypatch.setattr(otp_delivery, "deliver_otp", lambda **_kwargs: None)
+
+    with TestClient(identity_app.app) as identity_client:
+        contact = f"studio-e2e-{uuid.uuid4().hex}@example.com"
+        signup = identity_client.post("/v1/auth/signup", json={
+            "phone_or_email": contact,
+            "password": "StrongStudioPass123",
+        })
+        assert signup.status_code == 201, signup.text
+        signup_data = signup.json()
+        assert signup_data["verification_required"] is True
+        assert signup_data["development_verification_code"]
+
+        verified = identity_client.post("/v1/auth/verify", json={
+            "challenge_id": signup_data["challenge_id"],
+            "code": signup_data["development_verification_code"],
+        })
+        assert verified.status_code == 200, verified.text
+        assert verified.json()["verified"] is True
+
+        login = identity_client.post("/v1/auth/login", json={
+            "phone_or_email": contact,
+            "password": "StrongStudioPass123",
+        })
+        assert login.status_code == 200, login.text
+        access_token = login.json()["access_token"]
+        headers = {"Authorization": "Bearer " + access_token}
+        profile = identity_client.get("/v1/auth/me", headers=headers)
+        assert profile.status_code == 200
+        assert profile.json()["user"]["contact"] == contact
+
+        project = pc.post("/v1/projects", headers=headers, json={"name": "Studio E2E"})
+        assert project.status_code == 201, project.text
+        project_id = project.json()["project"]["id"]
+        seed = mock_generated_files("Studio E2E", "Persistent Studio integration test")
+        seeded = pc.put(
+            f"/v1/projects/{project_id}/workspace/batch",
+            headers=headers,
+            json={"batch_id": "identity-studio-e2e-seed", "message": "seed", "files": seed},
+        )
+        assert seeded.status_code == 200, seeded.text
+
+        created = oc.post(
+            f"/v1/projects/{project_id}/conversations",
+            headers=headers,
+            json={"title": "Identity to Studio"},
+        )
+        assert created.status_code == 201, created.text
+        conversation_id = created.json()["conversation"]["id"]
+
+        async def fake_conversation(*, project_name, message, history=None):
+            assert project_name == "Studio E2E"
+            assert message == "How does login work?"
+            return {
+                "message": "Identity validates the account and Studio stores this conversation.",
+                "provider_model": "studio-e2e-model",
+                "usage_records": [],
+            }
+
+        monkeypatch.setattr(orchestrator, "run_conversation_agent", fake_conversation)
+        chatted = oc.post(
+            f"/v1/projects/{project_id}/chat",
+            headers=headers,
+            json={
+                "message": "How does login work?",
+                "mode": "chat",
+                "conversation_id": conversation_id,
+            },
+        )
+        assert chatted.status_code == 200, chatted.text
+        assert chatted.json()["conversation_id"] == conversation_id
+        assert chatted.json()["applied"] is False
+        assert pc.get(f"/v1/projects/{project_id}/files", headers=headers).json()["total"] == len(seed)
+
+        def fake_edit_pipeline(**kwargs):
+            assert kwargs["phase"] == "execution"
+            assert kwargs["selected_agents"] == ["developer", "qa"]
+            studio_context = kwargs["prior_outputs"]["studio_context"]
+            assert studio_context["conversation_history"]
+            updated_files = [
+                *seed,
+                {
+                    "path": "app/src/main/java/com/appam/studio/Settings.kt",
+                    "content": "package com.appam.studio\\nclass Settings",
+                    "content_type": "text/x-kotlin",
+                },
+            ]
+            return {
+                "files": updated_files,
+                "agent_results": {"qa": {"approved": True, "findings": []}},
+                "provider_model": "studio-e2e-model",
+                "usage_records": [],
+            }
+
+        monkeypatch.setattr(orchestrator, "run_agent_pipeline", fake_edit_pipeline)
+        edited = oc.post(
+            f"/v1/projects/{project_id}/chat",
+            headers=headers,
+            json={
+                "message": "Add a settings screen",
+                "mode": "edit",
+                "conversation_id": conversation_id,
+            },
+        )
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["applied"] is True
+        assert edited.json()["conversation_id"] == conversation_id
+
+        history = oc.get(
+            f"/v1/projects/{project_id}/conversations/{conversation_id}/messages",
+            headers=headers,
+        )
+        assert history.status_code == 200
+        assert [item["role"] for item in history.json()["items"]] == [
+            "user", "assistant", "user", "assistant"
+        ]
+        assert all(item["status"] == "completed" for item in history.json()["items"])
+
+        saved_file = pc.get(
+            f"/v1/projects/{project_id}/files/app/src/main/java/com/appam/studio/Settings.kt",
+            headers=headers,
+        )
+        assert saved_file.status_code == 200, saved_file.text
+        assert "class Settings" in saved_file.json()["file"]["content"]
+
+        listed = oc.get(f"/v1/projects/{project_id}/conversations", headers=headers)
+        assert listed.status_code == 200
+        assert any(item["id"] == conversation_id and item["message_count"] == 4
+                   for item in listed.json()["items"])

@@ -161,6 +161,7 @@
     saveSession,
     clearSession,
     refreshSession,
+    restoreSession,
     logout,
     getAccessToken: () => sessionStorage.getItem(ACCESS_KEY) || "",
     getRefreshToken: () => sessionStorage.getItem(REFRESH_KEY) || "",
