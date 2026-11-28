@@ -102,7 +102,7 @@
     if (requestedReturn) {
       try {
         const target = new URL(requestedReturn, location.origin);
-        if (target.origin === location.origin && target.pathname === "/studio.html") {
+        if (target.origin === location.origin && target.pathname.endsWith("/studio.html")) {
           location.assign(target.pathname + target.search + target.hash);
           return;
         }
