@@ -172,6 +172,42 @@ def test_workspace_batch_rejects_reused_key_with_different_message(client):
                       headers=headers, json=changed).status_code == 409
 
 
+def test_workspace_batch_uses_compare_and_swap_and_keeps_retries_idempotent(client):
+    headers = auth()
+    project_id = create(client, headers)
+    initial = client.get(f"/v1/projects/{project_id}/versions", headers=headers).json()["items"][0]["id"]
+    first = {
+        "batch_id": "cas-first",
+        "message": "AI edit",
+        "expected_version_id": initial,
+        "files": [{"path": "Main.kt", "content": "class Main"}],
+    }
+    applied = client.put(f"/v1/projects/{project_id}/workspace/batch",
+                         headers=headers, json=first)
+    assert applied.status_code == 200
+    # Retrying the exact same batch remains idempotent even though its base version is now old.
+    replay = client.put(f"/v1/projects/{project_id}/workspace/batch",
+                        headers=headers, json=first)
+    assert replay.status_code == 200
+    assert replay.json() == applied.json()
+
+    stale = {
+        "batch_id": "cas-stale",
+        "message": "stale AI edit",
+        "expected_version_id": initial,
+        "files": [{"path": "Settings.kt", "content": "class Settings"}],
+    }
+    rejected = client.put(f"/v1/projects/{project_id}/workspace/batch",
+                          headers=headers, json=stale)
+    assert rejected.status_code == 409
+    assert client.get(f"/v1/projects/{project_id}/files/Main.kt",
+                      headers=headers).json()["file"]["content"] == "class Main"
+    assert client.get(f"/v1/projects/{project_id}/files/Settings.kt",
+                      headers=headers).status_code == 404
+    assert client.get(f"/v1/projects/{project_id}/versions",
+                      headers=headers).json()["total"] == 2
+
+
 
 def test_admin_project_inventory_requires_internal_token_and_is_paginated(client, monkeypatch):
     monkeypatch.setattr(projects, "ADMIN_INTERNAL_TOKEN", "admin-projects-internal-token")
