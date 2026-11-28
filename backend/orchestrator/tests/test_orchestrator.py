@@ -133,6 +133,83 @@ def test_studio_chat_fails_closed_when_qa_does_not_approve(clients, monkeypatch)
     assert pc.get(f"/v1/projects/{pid}/files", headers=headers).json()["total"] == len(seed)
 
 
+def test_studio_chat_rejects_unauthorized_and_non_owned_projects(clients):
+    pc, oc = clients
+    owner = auth()
+    project_id = make_project(pc, owner)
+    assert oc.post(f"/v1/projects/{project_id}/chat",
+                   json={"message": "Add a settings screen"}).status_code == 401
+    assert oc.post(f"/v1/projects/{project_id}/chat", headers=auth(),
+                   json={"message": "Add a settings screen"}).status_code == 404
+
+
+def test_studio_chat_does_not_overwrite_a_concurrent_workspace_update(clients, monkeypatch):
+    pc, oc = clients
+    headers = auth()
+    project_id = make_project(pc, headers)
+    seed = mock_generated_files("Demo App", "A project for testing concurrent Studio edits")
+    seeded = pc.put(f"/v1/projects/{project_id}/workspace/batch", headers=headers, json={
+        "batch_id": "seed-studio-concurrency", "message": "seed", "files": seed})
+    assert seeded.status_code == 200
+
+    async def concurrent_edit(**kwargs):
+        changed = pc.put(
+            f"/v1/projects/{project_id}/files/concurrent.txt",
+            headers=headers, json={"content": "human edit must survive"},
+        )
+        assert changed.status_code == 200
+        return {"files": [*seed, {"path": "Settings.kt", "content": "class Settings",
+                                  "content_type": "text/x-kotlin"}],
+                "agent_results": {"qa": {"approved": True}},
+                "provider_model": "test-model", "usage_records": []}
+
+    monkeypatch.setattr(orchestrator, "run_agent_pipeline", concurrent_edit)
+    response = oc.post(f"/v1/projects/{project_id}/chat", headers=headers,
+                       json={"message": "Add a settings screen"})
+    assert response.status_code == 409
+    assert pc.get(f"/v1/projects/{project_id}/files/concurrent.txt",
+                  headers=headers).json()["file"]["content"] == "human edit must survive"
+    assert pc.get(f"/v1/projects/{project_id}/files/Settings.kt",
+                  headers=headers).status_code == 404
+
+
+def test_studio_chat_rejects_oversized_context_before_calling_ai(clients, monkeypatch):
+    pc, oc = clients
+    headers = auth()
+    project_id = make_project(pc, headers)
+    seed = mock_generated_files("Demo App", "A project for testing context limits")
+    pc.put(f"/v1/projects/{project_id}/workspace/batch", headers=headers, json={
+        "batch_id": "seed-studio-limit", "message": "seed", "files": seed})
+    monkeypatch.setattr(orchestrator, "STUDIO_MAX_CONTEXT_BYTES", 64)
+    calls = []
+    async def should_not_run(**kwargs):
+        calls.append(True)
+        raise AssertionError("AI must not receive oversized workspace context")
+    monkeypatch.setattr(orchestrator, "run_agent_pipeline", should_not_run)
+    response = oc.post(f"/v1/projects/{project_id}/chat", headers=headers,
+                       json={"message": "Add a settings screen"})
+    assert response.status_code == 413
+    assert calls == []
+
+
+def test_studio_chat_blocks_workspace_secrets_from_external_ai(clients, monkeypatch):
+    pc, oc = clients
+    headers = auth()
+    project_id = make_project(pc, headers)
+    seeded = pc.put(f"/v1/projects/{project_id}/files/config.py", headers=headers,
+                    json={"content": 'API_KEY = "sk-live-not-for-ai-provider-1234567890"'})
+    assert seeded.status_code == 200
+    calls = []
+    async def should_not_run(**kwargs):
+        calls.append(True)
+        raise AssertionError("AI must not receive a workspace containing credentials")
+    monkeypatch.setattr(orchestrator, "run_agent_pipeline", should_not_run)
+    response = oc.post(f"/v1/projects/{project_id}/chat", headers=headers,
+                       json={"message": "Add a settings screen"})
+    assert response.status_code == 422
+    assert calls == []
+
+
 def test_plan_requires_auth_and_owned_project(clients):
     pc,oc=clients; owner=auth(); pid=make_project(pc,owner)
     body={"project_id":pid,"idea":"A useful app idea with enough detail to proceed"}
