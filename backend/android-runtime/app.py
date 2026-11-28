@@ -543,7 +543,7 @@ async def health():
     capabilities = runtime_capabilities()
     return JSONResponse(
         {"service": "android-runtime", "version": SERVICE_VERSION, **capabilities},
-        status_code=200 if capabilities["kvm"] else 503,
+        status_code=200 if capabilities["status"] == "ready" else 503,
     )
 
 
