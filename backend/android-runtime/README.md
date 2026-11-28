@@ -1,0 +1,37 @@
+# Appam Android Runtime Service
+
+This is a separate microservice from `android-build`. The Build Service produces APK artifacts; this service owns KVM-backed Android Emulator processes, installs and launches APKs, streams real emulator frames, and forwards touch gestures to ADB. It does not move runtime responsibilities into Gateway, Preview, or Orchestrator.
+
+## Local Docker
+
+A Linux host with working `/dev/kvm` is required. The service deliberately refuses to boot an emulator with software CPU emulation.
+
+```bash
+docker compose -f backend/compose.yaml --profile android-runtime up -d --build android-runtime gateway
+curl http://localhost:8080/api/runtime/v1/runtime/capabilities
+```
+
+Set `IDENTITY_JWT_SECRET` to the same secret used by Identity. For Compose, pass the same value to the runtime service. The default Compose profile does not start the emulator service, so machines without KVM can still run the rest of Appam.
+
+## Kubernetes node preparation
+
+1. Provision a Linux worker with Intel VT-x or AMD-V exposed to the host and the KVM kernel module loaded.
+2. Confirm `/dev/kvm` exists and is readable/writable by the container runtime.
+3. Label only that worker: `kubectl label node <node-name> appam.io/kvm=true`. Add the matching `appam.io/kvm:NoSchedule` taint if dedicated placement is required.
+4. Build and publish `ghcr.io/itmahdik/appam-android-runtime:<tag>`, create the `appam-runtime-secrets` Secret with key `identity-jwt-secret` containing the exact Identity JWT secret, then review and apply `kubernetes/deployment.yaml`.
+5. Configure Gateway's `ANDROID_RUNTIME_URL` as `http://android-runtime.appam-runtime.svc.cluster.local:8008`.
+
+The Deployment intentionally uses one replica and a ReadWriteOnce data claim because active emulator process handles are owned by that Runtime Service instance. Do not scale it horizontally until session scheduling and shared state are moved to a dedicated runtime coordinator. The privileged KVM mount is limited to this service and should only be used on a dedicated, trusted node pool.
+
+## API contract
+
+- `GET /v1/runtime/capabilities`: reports all emulator capabilities as true only when the Emulator binary, ADB, readable/writable `/dev/kvm`, and `emulator -accel-check` are all healthy.
+- `POST /v1/runtime/sessions`: accepts an APK body using `application/vnd.android.package-archive`, plus `X-Appam-Project-Id` and `X-Appam-Build-Id`. The request must carry a valid Identity access token.
+- `GET /v1/runtime/sessions/{id}` and `DELETE /v1/runtime/sessions/{id}`: owner-scoped session status and stop.
+- `WS /v1/runtime/sessions/{id}/stream?access_token=...`: binary JPEG frames and JSON `tap`/`swipe` commands.
+
+Every session gets a distinct AVD, emulator port, APK installation and ADB serial. APK size, active sessions, per-user sessions, boot time and touch coordinates are bounded. On service restart, in-memory Emulator processes are not considered recoverable; persisted active sessions are marked `interrupted`.
+
+## Validation
+
+`tests/test_runtime.py` covers the capability fail-closed contract, authentication, session ownership, normalized touch bounds and rejection without KVM. The repository CI builds the Runtime image, starts it with the host KVM device, and uses a real APK to verify boot, install, Activity launch, JPEG streaming, tap, swipe and teardown.
