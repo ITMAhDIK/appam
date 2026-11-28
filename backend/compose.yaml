@@ -174,6 +174,35 @@ services:
     stop_grace_period: 120s
     restart: unless-stopped
 
+  # Local Windows/macOS and non-KVM Linux development mode. This is still a real Android Emulator,
+  # but QEMU uses software CPU emulation and can be substantially slower than KVM.
+  android-runtime-software:
+    build: ./android-runtime
+    profiles: ["android-runtime-software"]
+    expose: ["8008"]
+    shm_size: 2gb
+    environment:
+      PORT: "8008"
+      APP_ENV: development
+      IDENTITY_JWT_SECRET: ${IDENTITY_JWT_SECRET:-local-development-only-change-this-secret}
+      BUILD_URL: http://android-build:8005
+      ANDROID_RUNTIME_DATA_DIR: /data
+      ANDROID_RUNTIME_ALLOW_SOFTWARE_ACCELERATION: "true"
+      ANDROID_RUNTIME_ACCELERATOR: software
+      ANDROID_RUNTIME_BOOT_TIMEOUT_SECONDS: ${ANDROID_RUNTIME_SOFTWARE_BOOT_TIMEOUT_SECONDS:-600}
+      ANDROID_RUNTIME_EMULATOR_MEMORY_MB: "1024"
+      ANDROID_RUNTIME_EMULATOR_CORES: "2"
+      ANDROID_RUNTIME_MAX_ACTIVE_SESSIONS: "1"
+      ANDROID_RUNTIME_MAX_PER_USER: "1"
+    volumes:
+      - android_runtime_software_data:/data
+    networks:
+      default:
+        aliases:
+          - android-runtime
+    depends_on: [android-build]
+    stop_grace_period: 120s
+    restart: unless-stopped
   preview:
     build: ./preview
     expose: ["8006"]
@@ -215,3 +244,4 @@ volumes:
   orchestrator_data:
   android_build_data:
   android_runtime_data:
+  android_runtime_software_data:
