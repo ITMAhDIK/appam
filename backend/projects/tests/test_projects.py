@@ -109,7 +109,8 @@ def test_versions_are_project_scoped(client):
 def test_rejects_unsafe_paths(client, bad_path):
     headers = auth()
     project_id = create(client, headers)
-    response = client.put(f"/v1/projects/{project_id}/files/{bad_path}", headers=headers,
+    encoded_path = quote(bad_path, safe="").replace(".", "%2E")
+    response = client.put(f"/v1/projects/{project_id}/files/{encoded_path}", headers=headers,
                           json={"content": "x"})
     assert response.status_code == 400
 
