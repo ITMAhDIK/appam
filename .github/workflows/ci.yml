@@ -157,20 +157,56 @@ jobs:
           sudo chmod 0666 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           ls -l /dev/kvm
+      - name: Build the independent Android Build Service image
+        run: docker build --pull -t appam-android-build:ci ./backend/android-build
+      - name: Seed a CI-owned artifact in the real Build Service database
+        run: |
+          python -m pip install -r backend/android-build/requirements.txt
+          mkdir -p "$RUNNER_TEMP/android-build-data"
+          export ANDROID_BUILD_DATABASE_PATH="$RUNNER_TEMP/android-build-data/android-builds.sqlite3"
+          export ANDROID_BUILD_DATA_DIR="$RUNNER_TEMP/android-build-data/builds"
+          python scripts/seed_ci_runtime_build.py --apk "$RUNNER_TEMP/appam-output/app-debug.apk"
+          chmod -R 0777 "$RUNNER_TEMP/android-build-data"
+      - name: Start Build Service with the seeded APK artifact
+        env:
+          IDENTITY_JWT_SECRET: appam-android-runtime-ci-secret-not-for-production
+        run: |
+          docker run -d --name appam-android-build-ci \
+            -p 8005:8005 \
+            -e APP_ENV=test \
+            -e PORT=8005 \
+            -e IDENTITY_JWT_SECRET="$IDENTITY_JWT_SECRET" \
+            -e ANDROID_BUILD_DATABASE_PATH=/data/android-builds.sqlite3 \
+            -e ANDROID_BUILD_DATA_DIR=/data/builds \
+            -v "$RUNNER_TEMP/android-build-data:/data" \
+            appam-android-build:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8005/health >/tmp/appam-build-health.json; then
+              cat /tmp/appam-build-health.json
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              docker logs appam-android-build-ci
+              exit 1
+            fi
+            sleep 2
+          done
       - name: Build the dedicated Android Runtime microservice image
         run: docker build --pull -t appam-android-runtime:ci ./backend/android-runtime
-      - name: Start Android Runtime with the host KVM device
+      - name: Start Android Runtime with KVM and the separate Build Service
         env:
           IDENTITY_JWT_SECRET: appam-android-runtime-ci-secret-not-for-production
         run: |
           mkdir -p "$RUNNER_TEMP/android-runtime-data" "$RUNNER_TEMP/emulator-output"
           docker run -d --name appam-android-runtime-ci \
+            --add-host host.docker.internal:host-gateway \
             --device /dev/kvm:/dev/kvm \
             --shm-size=2g \
             -p 8008:8008 \
             -e APP_ENV=test \
             -e PORT=8008 \
             -e IDENTITY_JWT_SECRET="$IDENTITY_JWT_SECRET" \
+            -e BUILD_URL=http://host.docker.internal:8005 \
             -e ANDROID_RUNTIME_DATA_DIR=/data \
             -e ANDROID_RUNTIME_BOOT_TIMEOUT_SECONDS=180 \
             -v "$RUNNER_TEMP/android-runtime-data:/data" \
@@ -191,20 +227,22 @@ jobs:
           grep -q '"apk_execution":true' /tmp/appam-runtime-health.json
           grep -q '"screen_stream":true' /tmp/appam-runtime-health.json
           grep -q '"touch_input":true' /tmp/appam-runtime-health.json
-      - name: Exercise APK install, Activity launch, live frames and touch through Runtime API
+      - name: Exercise owner-scoped Build artifact, Emulator launch, live frames and touch
         env:
           IDENTITY_JWT_SECRET: appam-android-runtime-ci-secret-not-for-production
         run: |
           python -m pip install -r backend/android-runtime/requirements.txt
           python scripts/android_runtime_e2e.py \
-            --apk "$RUNNER_TEMP/appam-output/app-debug.apk" \
+            --build-id ci-runtime-build \
+            --project-id ci-runtime-project \
             --base-url http://127.0.0.1:8008 \
             --screenshot "$RUNNER_TEMP/emulator-output/runtime-screen.jpg"
-      - name: Capture Android Runtime logs and stop the disposable emulator service
+      - name: Capture service logs and stop disposable Build and Runtime services
         if: always()
         run: |
           docker logs appam-android-runtime-ci > "$RUNNER_TEMP/emulator-output/runtime-service.log" 2>&1 || true
-          docker rm -f appam-android-runtime-ci || true
+          docker logs appam-android-build-ci > "$RUNNER_TEMP/emulator-output/build-service.log" 2>&1 || true
+          docker rm -f appam-android-runtime-ci appam-android-build-ci || true
       - name: Upload real Android Runtime screenshot and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
