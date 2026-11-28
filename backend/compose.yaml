@@ -53,7 +53,7 @@ services:
         condition: service_healthy
   orchestrator:
     build: ./orchestrator
-    ports: ["8002:8002"]
+    expose: ["8002"]
     environment:
       PORT: "8002"
       APP_ENV: ${APP_ENV:-development}
@@ -80,7 +80,7 @@ services:
     depends_on: [identity, projects]
   projects:
     build: ./projects
-    ports: ["8003:8003"]
+    expose: ["8003"]
     environment:
       PORT: "8003"
       APP_ENV: ${APP_ENV:-development}
@@ -95,7 +95,7 @@ services:
     depends_on: [identity]
   billing:
     build: ./billing
-    ports: ["8004:8004"]
+    expose: ["8004"]
     environment:
       PORT: "8004"
       APP_ENV: ${APP_ENV:-development}
@@ -114,7 +114,7 @@ services:
     depends_on: [identity]
   android-build:
     build: ./android-build
-    ports: ["8005:8005"]
+    expose: ["8005"]
     environment:
       PORT: "8005"
       APP_ENV: ${APP_ENV:-development}
@@ -132,7 +132,7 @@ services:
 
   preview:
     build: ./preview
-    ports: ["8006:8006"]
+    expose: ["8006"]
     environment:
       PORT: "8006"
       APP_ENV: ${APP_ENV:-development}
