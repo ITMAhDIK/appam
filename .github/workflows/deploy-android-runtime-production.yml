@@ -73,7 +73,7 @@ jobs:
         with:
           context: ./backend/android-runtime
           push: true
-          tags: ${{ env.IMAGE }}
+          tags: ghcr.io/itmahdik/appam-android-runtime:${{ github.sha }}
 
       - name: Install kubectl
         uses: azure/setup-kubectl@v4
