@@ -215,11 +215,15 @@ async def approve_plan(plan_id:str,authorization:str|None=Header(default=None),
                              (plan_id,user["id"]))
             raise HTTPException(502,str(exc)) from exc
         merged_outputs={**prior_outputs,**pipeline["agent_results"]}
+        merged_outputs["_models"]={**prior_outputs.get("_models",{}),**pipeline["agent_results"].get("_models",{})}
+        model_values=list(dict.fromkeys(merged_outputs["_models"].values()))
+        model_summary=model_values[0] if len(model_values)==1 else "; ".join(
+            f"{role}:{model}" for role,model in merged_outputs["_models"].items())
         with db() as conn:
             updated=conn.execute("""UPDATE plans SET files_json=?,agent_results_json=?,provider_model=?,
               state='applying',updated_at=? WHERE id=? AND owner_id=? AND state='executing'""",
               (json.dumps(pipeline["files"],ensure_ascii=False),
-               json.dumps(merged_outputs,ensure_ascii=False),pipeline["provider_model"],
+               json.dumps(merged_outputs,ensure_ascii=False),model_summary,
                now_ts(),plan_id,user["id"]))
             if updated.rowcount != 1:
                 raise HTTPException(409,"Plan state changed during agent execution.")
