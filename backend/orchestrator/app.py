@@ -16,8 +16,16 @@ ADMIN_URL = os.getenv("ADMIN_URL", "http://admin:8007").rstrip("/")
 ADMIN_INTERNAL_TOKEN = os.getenv("ADMIN_INTERNAL_TOKEN", "").strip()
 JWT_SECRET = os.getenv("IDENTITY_JWT_SECRET", "")
 APP_ENV = os.getenv("APP_ENV", "development").lower()
-if APP_ENV == "production" and len(JWT_SECRET) < 32:
-    raise RuntimeError("IDENTITY_JWT_SECRET must contain at least 32 characters in production.")
+if APP_ENV == "production" and (
+    len(JWT_SECRET) < 32
+    or any(marker in JWT_SECRET.lower() for marker in ("replace-with", "change-this", "local-development", "example-secret"))
+):
+    raise RuntimeError("Set a unique random IDENTITY_JWT_SECRET of at least 32 characters before production.")
+if APP_ENV == "production" and (
+    len(ADMIN_INTERNAL_TOKEN) < 32
+    or any(marker in ADMIN_INTERNAL_TOKEN.lower() for marker in ("local-", "replace-with", "change-this", "example-secret"))
+):
+    raise RuntimeError("Set a unique random ADMIN_INTERNAL_TOKEN of at least 32 characters before production.")
 if not JWT_SECRET:
     JWT_SECRET = "local-development-only-change-this-secret-before-deploying"
 
