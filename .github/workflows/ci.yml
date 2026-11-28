@@ -260,3 +260,33 @@ jobs:
           path: /tmp/appam-kind-shared/*/output/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+
+  identity-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: appam_identity
+          POSTGRES_USER: appam_identity
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U appam_identity -d appam_identity"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      APP_ENV: test
+      IDENTITY_DATABASE_URL: postgresql://appam_identity:postgres@127.0.0.1:5432/appam_identity
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Identity dependencies including PostgreSQL driver
+        run: pip install -r backend/identity/requirements.txt
+      - name: Exercise signup, OTP, login, refresh rotation and password reset on PostgreSQL
+        working-directory: backend/identity
+        run: PYTHONPATH=. pytest -q tests/test_postgres_database.py
