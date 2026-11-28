@@ -196,8 +196,8 @@ def test_studio_chat_blocks_workspace_secrets_from_external_ai(clients, monkeypa
     pc, oc = clients
     headers = auth()
     project_id = make_project(pc, headers)
-    seeded = pc.put(f"/v1/projects/{project_id}/files/config.py", headers=headers,
-                    json={"content": 'API_KEY = "sk-live-not-for-ai-provider-1234567890"'})
+    seeded = pc.put(f"/v1/projects/{project_id}/files/config.json", headers=headers,
+                    json={"content": '{"apiKey":"this-is-a-real-private-api-token-value"}'})
     assert seeded.status_code == 200
     calls = []
     async def should_not_run(**kwargs):
