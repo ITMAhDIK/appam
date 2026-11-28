@@ -99,10 +99,16 @@
   }
 
   function resumePendingAction() {
-    if (requestedReturn.startsWith("/studio.html") && !requestedReturn.startsWith("//") &&
-        !requestedReturn.includes("\\\\") && !requestedReturn.includes("\\u0000")) {
-      location.assign(requestedReturn);
-      return;
+    if (requestedReturn) {
+      try {
+        const target = new URL(requestedReturn, location.origin);
+        if (target.origin === location.origin && target.pathname === "/studio.html") {
+          location.assign(target.pathname + target.search + target.hash);
+          return;
+        }
+      } catch (_) {
+        // Ignore malformed or cross-origin return targets.
+      }
     }
     const action = pendingAction;
     pendingAction = null;
@@ -366,7 +372,7 @@
     updateAuthButton();
     if (!AppamAuth.hasSession()) return;
     try {
-      await AppamAuth.request("identity", "v1/auth/me");
+      await AppamAuth.restoreSession();
     } catch (error) {
       if (error.status === 401) AppamAuth.clearSession();
     }
