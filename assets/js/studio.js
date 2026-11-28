@@ -274,6 +274,7 @@
    location.href="./index.html?auth=login&return="+encodeURIComponent(location.pathname+location.search);
    return;
   }
+  if(!confirm("از حساب Appam خارج می‌شوی؟"))return;
   try{
    await window.AppamAuth.logout();
    location.href="./index.html";
