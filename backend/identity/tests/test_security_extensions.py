@@ -77,3 +77,12 @@ def test_verification_resend_rotates_challenge_and_applies_cooldown(recovery_cli
         "code":data["development_verification_code"]}).status_code==200
     assert recovery_client.post("/v1/auth/verification/resend",json={
         "challenge_id":signup["challenge_id"]}).status_code==404
+
+def test_signup_delivery_failure_returns_retryable_challenge(recovery_client,monkeypatch):
+    def fail(**kwargs):
+        raise RuntimeError("provider unavailable")
+    monkeypatch.setattr(otp_delivery,"deliver_otp",fail)
+    response=recovery_client.post("/v1/auth/signup",json={
+        "phone_or_email":"retry@example.com","password":"StrongPass123"})
+    assert response.status_code==503
+    assert response.json()["detail"]["challenge_id"]
